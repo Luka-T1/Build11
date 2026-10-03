@@ -1,0 +1,105 @@
+/* Raskrsnica Lab – radni alat za projektante. Glavna boja zelena, narandžasta za ono što je izabrano ili novo; mapa ostaje bela. */
+@font-face { font-family: 'Plex'; font-weight: 400; font-display: swap; src: url(../lib/fonts/ibm-plex-sans-latin-400-normal.woff2) format('woff2'); unicode-range: U+0000-00FF, U+2000-206F, U+20AC, U+2190-21FF, U+2212; }
+@font-face { font-family: 'Plex'; font-weight: 400; font-display: swap; src: url(../lib/fonts/ibm-plex-sans-latin-ext-400-normal.woff2) format('woff2'); unicode-range: U+0100-024F, U+1E00-1EFF; }
+@font-face { font-family: 'Plex'; font-weight: 500; font-display: swap; src: url(../lib/fonts/ibm-plex-sans-latin-500-normal.woff2) format('woff2'); unicode-range: U+0000-00FF, U+2000-206F, U+20AC, U+2190-21FF, U+2212; }
+@font-face { font-family: 'Plex'; font-weight: 500; font-display: swap; src: url(../lib/fonts/ibm-plex-sans-latin-ext-500-normal.woff2) format('woff2'); unicode-range: U+0100-024F, U+1E00-1EFF; }
+@font-face { font-family: 'Plex'; font-weight: 600; font-display: swap; src: url(../lib/fonts/ibm-plex-sans-latin-600-normal.woff2) format('woff2'); unicode-range: U+0000-00FF, U+2000-206F, U+20AC, U+2190-21FF, U+2212; }
+@font-face { font-family: 'Plex'; font-weight: 600; font-display: swap; src: url(../lib/fonts/ibm-plex-sans-latin-ext-600-normal.woff2) format('woff2'); unicode-range: U+0100-024F, U+1E00-1EFF; }
+
+:root {
+  /* zelena aplikacija, narandžasti akcenti; bela je samo mapa */
+  --bg: #0f3b27; --surface: #154a31; --sunk: #113f2a; --ink: #f2f8f4; --muted: #b8d3c3; --faint: #8db29d; --line: #2a6145; --line-2: #3b7759;
+  --accent: #f28c28; --accent-ink: #1f1204; --accent-soft: rgba(242, 140, 40, .2);
+  --hi: #f28c28; --hi-ink: #1f1204; --hi-soft: rgba(242, 140, 40, .2);
+  --good: #84e0a5; --bad: #ff8f80; --warn: #ffc56e;
+  --ex: #b9cbc1; --pr: #f28c28;
+  --r: 6px; --shadow: 0 1px 2px rgba(0, 0, 0, .25), 0 6px 18px rgba(0, 0, 0, .22);
+  --panel-w: 430px; --top: 52px;
+  color-scheme: dark;
+}
+* { box-sizing: border-box; }
+[hidden] { display: none !important; }
+html, body { margin: 0; height: 100%; background: var(--bg); color: var(--ink); font: 15px/1.45 'Plex', system-ui, -apple-system, 'Segoe UI', sans-serif; overscroll-behavior: none; -webkit-font-smoothing: antialiased; }
+button, input, select { font: inherit; color: inherit; }
+::selection { background: var(--accent-soft); }
+:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.num, td, .kpi-table, input[type=number] { font-variant-numeric: tabular-nums; }
+.muted { color: var(--muted); } .small { font-size: 13px; }
+h2 { margin: 4px 0 4px; font-size: 19px; font-weight: 600; letter-spacing: -0.005em; }
+h3 { margin: 0 0 8px; font-size: 14px; font-weight: 600; }
+p { margin: 6px 0; }
+a { color: var(--accent); }
+svg use, svg { pointer-events: none; }
+.btn svg, .tool svg, .icon-btn svg, .ico { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; flex: none; }
+
+/* ---------- gornja traka ---------- */
+.topbar { position: fixed; inset: 0 0 auto 0; height: var(--top); display: flex; align-items: center; gap: 10px; padding: 0 12px; background: var(--surface); border-bottom: 1px solid var(--line); z-index: 1000; padding-top: env(safe-area-inset-top); }
+.brand { display: flex; align-items: center; gap: 8px; font-weight: 600; white-space: nowrap; }
+.brand .mark { width: 22px; height: 22px; fill: none; stroke: var(--accent); stroke-width: 2.2; }
+.search { position: relative; flex: 1; max-width: 460px; display: flex; align-items: center; margin-left: 8px; }
+.search .ico { position: absolute; left: 10px; color: var(--faint); }
+.search input[type=search] { flex: 1; min-width: 0; border: 1px solid var(--line); background: var(--sunk); border-radius: var(--r); padding: 7px 10px 7px 34px; }
+.search input[type=search]:focus { background: var(--surface); border-color: var(--accent); outline: none; }
+.search-results { position: absolute; top: 42px; left: 0; right: 0; margin: 0; padding: 4px; list-style: none; background: var(--surface); border: 1px solid var(--line); border-radius: var(--r); box-shadow: var(--shadow); max-height: 50vh; overflow: auto; z-index: 5; }
+.search-results li { padding: 8px 10px; border-radius: 4px; cursor: pointer; font-size: 14px; }
+.search-results li:hover { background: var(--sunk); }
+.icon-btn { display: inline-grid; place-items: center; border: 0; background: none; border-radius: var(--r); width: 38px; height: 38px; cursor: pointer; color: var(--muted); }
+.icon-btn:hover { background: var(--sunk); color: var(--ink); }
+.icon-btn.sm { width: 32px; height: 32px; }
+
+/* ---------- raspored ---------- */
+.layout { position: fixed; inset: var(--top) 0 0 0; }
+#map { position: absolute; inset: 0 var(--panel-w) 0 0; background: #ffffff; }
+/* mapa je bela: svetla, neutralna podloga da se rešenje jasno vidi */
+#map .leaflet-tile-pane .osm-tiles { filter: grayscale(1) brightness(1.1) contrast(.88); }
+.sim-canvas { position: absolute; left: 0; top: 0; z-index: 450; pointer-events: none; }
+.lasso-layer { position: absolute; inset: 0; z-index: 600; cursor: crosshair; touch-action: none; }
+
+.panel { position: absolute; top: 0; right: 0; bottom: 0; width: var(--panel-w); background: var(--surface); border-left: 1px solid var(--line); overflow-y: auto; padding: 0 18px 48px; z-index: 700; }
+.panel-handle { display: none; }
+.steps { position: sticky; top: 0; z-index: 5; display: flex; gap: 2px; background: var(--surface); border-bottom: 1px solid var(--line); margin: 0 -18px 14px; padding: 0 10px; }
+.steps button { flex: 1; border: 0; background: none; padding: 12px 4px 10px; font-size: 13px; color: var(--muted); cursor: pointer; border-bottom: 2px solid transparent; display: flex; align-items: center; justify-content: center; gap: 6px; }
+.steps button i { font-style: normal; font-size: 12px; width: 20px; height: 20px; border-radius: 50%; display: inline-grid; place-items: center; border: 1px solid var(--line-2); }
+.steps button.active { color: var(--ink); font-weight: 600; border-bottom-color: var(--accent); }
+.steps button.active i { background: var(--accent); border-color: var(--accent); color: var(--accent-ink); }
+.steps button.done i { background: var(--sunk); color: var(--ink); }
+.steps button:disabled { opacity: .45; cursor: default; }
+
+.meta { color: var(--muted); font-size: 13px; margin: 0 0 6px; }
+.group { padding: 14px 0; border-top: 1px solid var(--line); }
+.step > h2 + .group, .step > .meta + .group, #report > .group:first-child { border-top: 0; }
+.hint { color: var(--muted); font-size: 13px; margin: 0 0 10px; }
+.howto { padding-left: 20px; color: var(--muted); margin: 10px 0 16px; } .howto li { margin: 4px 0; }
+.status { min-height: 20px; margin: 8px 0 0; font-size: 14px; }
+.status.err { color: var(--bad); } .status.ok { color: var(--good); }
+
+/* ---------- dugmad i polja ---------- */
+.btn { display: inline-flex; align-items: center; justify-content: center; gap: 7px; border: 1px solid var(--line-2); background: var(--surface); border-radius: var(--r); padding: 8px 13px; cursor: pointer; font-weight: 500; font-size: 14px; min-height: 38px; text-decoration: none; }
+.btn:hover { background: var(--sunk); }
+.btn.primary { background: var(--accent); border-color: var(--accent); color: var(--accent-ink); }
+.btn.primary:hover { filter: brightness(1.08); }
+.btn.ghost { border-color: transparent; background: var(--sunk); }
+.btn.ghost:hover { border-color: var(--line-2); }
+.btn.block { width: 100%; margin: 6px 0; min-height: 44px; font-size: 15px; }
+.btn:disabled { opacity: .5; cursor: progress; }
+.btn-row { display: flex; flex-wrap: wrap; gap: 8px; }
+.btn-row .btn { flex: 1 1 auto; }
+label.btn { flex-direction: row; color: inherit; font-size: 14px; }
+.fields { display: flex; flex-wrap: wrap; gap: 10px; align-items: end; margin-bottom: 8px; }
+.fields .grow { flex: 1 1 180px; }
+label { display: flex; flex-direction: column; gap: 4px; font-size: 13px; color: var(--muted); }
+select, input[type=number], input[type=text], input[type=search] { border: 1px solid var(--line-2); border-radius: var(--r); padding: 7px 9px; background: var(--surface); min-height: 36px; }
+select:focus, input:focus { border-color: var(--accent); outline: none; box-shadow: 0 0 0 3px var(--accent-soft); }
+input[type=number] { width: 84px; }
+input[type=range] { width: 100%; accent-color: var(--accent); }
+input[type=checkbox] { accent-color: var(--accent); width: 17px; height: 17px; margin: 0; }
+.check { flex-direction: row; align-items: center; gap: 9px; color: var(--ink); font-size: 14px; margin: 6px 0; }
+.check small { color: var(--muted); }
+.seg { display: inline-flex; border: 1px solid var(--line-2); border-radius: var(--r); overflow: hidden; }
+.seg button { border: 0; background: var(--surface); padding: 6px 11px; cursor: pointer; font-size: 13px; min-height: 32px; }
+.seg button + button { border-left: 1px solid var(--line-2); }
+.seg button.on { background: var(--accent); color: var(--accent-ink); }
+.stepper { display: inline-flex; align-items: center; border: 1px solid var(--line-2); border-radius: var(--r); overflow: hidden; }
+.stepper button { border: 0; background: var(--sunk); width: 34px; height: 34px; cursor: pointer; display: grid; place-items: center; }
+.stepper button svg { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 2; }
+.stepper span { min-width: 30px; text-align: center; font-weight: 600; }
