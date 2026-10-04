@@ -136,3 +136,111 @@ export function buildSceneFromOSM(osm, polygon) {
   const center = centroid([...S].map((n) => coord.get(n)));
   const proj = makeProjection(center);
   const xy = (id) => { const c = coord.get(id); return proj.toXY(c.lat, c.lng); };
+
+  // prilazi: ivice koje izlaze iz klastera
+  const raw = [];
+  for (const n of S) {
+    for (const e of adj.get(n)) {
+      if (S.has(e.to)) continue;
+      if (e.way.tags.junction === 'roundabout') continue;
+      const path = trace(n, e, adj, xy, S);
+      const fwdOut = e.forward; // smer OSM linije ide od centra ka spolja
+      const lanesOut = lanesDir(e.way.tags, fwdOut);
+      const lanesIn = lanesDir(e.way.tags, !fwdOut);
+      const p40 = pointAt(path, 40);
+      const turns = lanesIn ? parseTurnLanes(e.way.tags, !fwdOut) : null;
+      raw.push({ turns,
+        wayId: e.way.id, path, bearing: bearingOfXY(p40[0], p40[1]), lanesIn, lanesOut,
+        highway: e.way.tags.highway, name: e.way.tags.name || e.way.tags.ref || '',
+        speed: parseSpeed(e.way.tags.maxspeed, e.way.tags.highway),
+      });
+    }
+  }
+  // spajanje dvostrukih kolovoza (isti pravac, ulaz + izlaz)
+  raw.sort((a, b) => classInfo(b.highway).rank - classInfo(a.highway).rank);
+  const merged = [];
+  for (const r of raw) {
+    const m = merged.find((x) => Math.abs(norm180(x.bearing - r.bearing)) < 32);
+    if (m) {
+      m.lanesIn += r.lanesIn; m.lanesOut += r.lanesOut;
+      if (r.lanesIn && !m.hadIn) { m.path = r.path; m.turns = r.turns; }
+      m.hadIn = m.hadIn || r.lanesIn > 0;
+      if (!m.name && r.name) m.name = r.name;
+    } else merged.push({ ...r, hadIn: r.lanesIn > 0 });
+  }
+  const approaches = merged
+    .filter((a) => a.lanesIn + a.lanesOut > 0)
+    .sort((a, b) => a.bearing - b.bearing)
+    .map((a, i) => {
+      const ci = classInfo(a.highway);
+      return finalizeApproach({
+        id: `a${i}_${a.wayId}`, name: a.name, bearing: Math.round(a.bearing), lanesIn: Math.min(a.lanesIn, 4), lanesOut: Math.min(Math.max(a.lanesOut, a.lanesIn ? 1 : 0), 4),
+        speed: Math.round(a.speed), highway: a.highway, path: a.path, volume: Math.round(ci.vol * Math.max(1, a.lanesIn) * (a.lanesIn ? 1 : 0)),
+        source: 'procena (klasa puta)',
+        turns: a.turns && a.turns.length === Math.min(a.lanesIn, 4) ? a.turns : null,
+      }, i);
+    });
+  // pešački prelazi iz OSM (highway=crossing) blizu raskrsnice; broj pešaka nije poznat – procena
+  for (const n of ctrlNodes) {
+    if (n.tags?.highway !== 'crossing') continue;
+    const [x, y] = proj.toXY(n.lat, n.lon);
+    const r = Math.hypot(x, y);
+    if (r < 3 || r > 45) continue;
+    const b = bearingOfXY(x, y);
+    const a = approaches.reduce((best, ap) => (Math.abs(norm180(ap.bearing - b)) < Math.abs(norm180((best?.bearing ?? 999) - b)) ? ap : best), null);
+    if (a && Math.abs(norm180(a.bearing - b)) < 30 && !a.crosswalk) {
+      a.crosswalk = { on: true, peds: a.highway === 'residential' ? 60 : 120, signal: n.tags.crossing === 'traffic_signals', source: 'OSM (broj pešaka procenjen)' };
+    }
+  }
+  if (approaches.length < 3) throw new Error(`Pronađeno je samo ${approaches.length} prilaza – za analizu su potrebna najmanje 3. Zaokružite raskrsnicu preciznije.`);
+
+  // postojeći način upravljanja
+  let existing;
+  const near = (n) => haversine({ lat: n.lat, lng: n.lon }, center) < 45;
+  if (rbWay) {
+    const ring = rbWay.nodes.map((id) => xy(id));
+    const r = ring.reduce((s, p) => s + Math.hypot(p[0], p[1]), 0) / ring.length;
+    existing = { type: 'roundabout', params: { radius: Math.round(Math.min(40, Math.max(10, r + 3))), ringLanes: Math.min(2, parseInt(rbWay.tags.lanes, 10) || 1) } };
+  } else if (ctrlNodes.some((n) => n.tags?.highway === 'traffic_signals' && near(n))) {
+    existing = { type: 'signal', params: { control: 'fixed', phasing: 'two' } };
+  } else if (ctrlNodes.some((n) => n.tags?.highway === 'mini_roundabout' && near(n))) {
+    existing = { type: 'roundabout', params: { radius: 10, ringLanes: 1 } };
+  } else {
+    const hasStop = ctrlNodes.some((n) => n.tags?.highway === 'stop' && near(n));
+    const allStop = ctrlNodes.some((n) => n.tags?.highway === 'stop' && n.tags?.stop === 'all' && near(n));
+    existing = allStop ? { type: 'allstop', params: {} } : { type: 'priority', params: { stop: hasStop } };
+  }
+  const names = [...new Set(approaches.map((a) => a.name).filter(Boolean))];
+  return { center, approaches, existing, source: 'osm', title: names.slice(0, 2).join(' / ') || 'Raskrsnica' };
+}
+
+function centroid(pts) {
+  return { lat: pts.reduce((s, p) => s + p.lat, 0) / pts.length, lng: pts.reduce((s, p) => s + p.lng, 0) / pts.length };
+}
+
+// Prati put od raskrsnice ka spolja do ~320 m (prelazeći na nastavak puta)
+function trace(start, edge, adj, xy, S) {
+  const path = [[0, 0], xy(start)];
+  let prev = start, cur = edge.to, way = edge.way, len = dist([0, 0], xy(start));
+  const visited = new Set([start]);
+  while (len < 320 && !visited.has(cur)) {
+    visited.add(cur);
+    const p = xy(cur);
+    len += dist(path[path.length - 1], p);
+    path.push(p);
+    const h = Math.atan2(p[1] - xy(prev)[1], p[0] - xy(prev)[0]);
+    const nexts = adj.get(cur).filter((e) => e.to !== prev && !S.has(e.to));
+    if (!nexts.length) break;
+    let best = nexts.find((e) => e.way === way), bestTurn = Infinity;
+    if (!best) {
+      for (const e of nexts) {
+        const q = xy(e.to);
+        const turn = Math.abs(norm180((Math.atan2(q[1] - p[1], q[0] - p[0]) - h) * 180 / Math.PI));
+        if (turn < bestTurn) { bestTurn = turn; best = e; }
+      }
+      if (bestTurn > 50) break;
+    }
+    prev = cur; cur = best.to; way = best.way;
+  }
+  return path;
+}
