@@ -318,3 +318,192 @@ export class Simulation {
         this.spawn(a, best, p);
       }
     }
+
+    this.controller.update(t, dt);
+    this.updatePeds(t, measuring);
+
+    // 2) vozila na prilazima (IDM)
+    for (const a of this.aps) {
+      for (const ln of a.lanes) this.updateLane(a, ln, t, dt);
+    }
+
+    // 3) vozila u raskrsnici i na izlazu
+    const keep = [];
+    for (const v of this.vehicles) {
+      if (v.seg === 0) { keep.push(v); continue; }
+      const seg = v.seg === 1 ? v.p : v.p.out;
+      const target = v.seg === 1 ? v.p.vT : this.aps[v.p.dest].v0;
+      const acc = v.v < target ? v.amax : -2.5;
+      const nv = Math.max(0, v.v < target ? Math.min(target, v.v + acc * dt) : Math.max(target, v.v + acc * dt));
+      this.trackVehicle(v, nv, (nv - v.v) / dt, dt);
+      v.s += (v.v + nv) / 2 * dt; v.v = nv;
+      if (v.s >= seg.len) {
+        if (v.seg === 1) { v.s -= seg.len; v.seg = 2; keep.push(v); }
+        else this.finish(v, t);
+      } else keep.push(v);
+    }
+    this.vehicles = keep;
+
+    // 4) uzorkovanje redova (svake sekunde)
+    if (Math.abs(t - Math.round(t)) < 1e-6) this.sampleQueues(t, measuring);
+
+    if (t >= this.opts.warmup + this.opts.duration) this.done = true;
+  }
+
+  // ---------------------------------------------------------------- pešaci
+  updatePeds(t, measuring) {
+    for (const a of this.aps) {
+      const c = a.cw;
+      if (!c) continue;
+      while (c.next <= t) {
+        c.waiting.push({ at: c.next, side: this.rand() < 0.5 ? 0 : 1, measured: c.next > this.opts.warmup });
+        c.next += -Math.log(1 - this.rand()) * 3600 / c.peds;
+      }
+      c.crossing = c.crossing.filter((p) => t - p.start < p.dur);
+      if (!c.waiting.length) continue;
+      if (!this.pedCanStart(a, t)) continue;
+      for (const w of c.waiting) {
+        const wait = t - w.at;
+        c.crossing.push({ start: t, dur: c.dur * (0.85 + this.rand() * 0.3), side: w.side });
+        if (w.measured) { c.n++; c.delay += wait; c.maxWait = Math.max(c.maxWait, wait); }
+      }
+      c.waiting = [];
+    }
+  }
+
+  // Pešak sme da krene: na semaforu kada ima "zeleno za pešake", na zebri kada nijedno vozilo
+  // nije toliko blizu da ne može bezbedno da stane (Zakon o bezbednosti saobraćaja – prvenstvo pešaka na prelazu).
+  pedCanStart(a, t) {
+    const w = this.controller.walk?.(a.idx);
+    if (w !== undefined && w !== null) return w;
+    for (const ln of a.lanes) for (const v of ln.vehicles) {
+      if (v.committed && ln.len - v.s < Math.max(8, (v.v * v.v) / (2 * 3) + 3)) return false;
+    }
+    for (const v of this.vehicles) {
+      if (v.seg === 1 && v.p.dest === a.idx) return false;
+      if (v.seg === 2 && v.p.dest === a.idx && v.s < 6) return false;
+    }
+    return true;
+  }
+
+  // trenutni poprečni položaj pešaka na prelazu
+  pedY(c, q, t) {
+    const f = Math.min(1, Math.max(0, (t - q.start) / q.dur));
+    return q.side ? c.y1 - f * (c.y1 - c.y0) : c.y0 + f * (c.y1 - c.y0);
+  }
+  // vozilo čeka pešaka koji je u traci kroz koju vozilo prelazi prelaz (svoja ulazna traka na
+  // prelazu polaznog kraka, izlazna traka na prelazu odredišnog), ili joj se približava (≤2 s)
+  pedBlocked(v) {
+    const t = this.t;
+    const hit = (c, yv) => {
+      for (const q of c.crossing) {
+        const y = this.pedY(c, q, t);
+        const toward = q.side ? y > yv : y < yv;
+        if (Math.abs(y - yv) < LANE_W / 2 + 1 + (toward ? 2.4 : 0)) return true;
+      }
+      return false;
+    };
+    const a = this.aps[v.ap], o = a.cw, dst = this.aps[v.p.dest].cw;
+    if (o && o.crossing.length && hit(o, (a.lanesIn - v.k - 0.5) * LANE_W)) return true;
+    if (dst && dst.crossing.length && hit(dst, -((v.p.outJ ?? 0) + 0.5) * LANE_W)) return true;
+    return false;
+  }
+
+  spawn(a, k, p) {
+    const target = a.lanes[k];
+    const ln = target.bay ? a.lanes[target.feeder] : target;
+    const last = ln.vehicles[ln.vehicles.length - 1];
+    const path = this.paths[`${a.idx}-${k}-${p.route.dest}`];
+    const kind = p.truck ? TRUCK : CAR;
+    const v = {
+      id: this.nextId++, ap: a.idx, k: ln.k, lane: ln, p: path, bayK: target.bay ? k : null, key: p.route.key, move: p.route.move,
+      seg: 0, s: 0, v: last ? Math.min(a.v0, last.v + 2) : a.v0, len: kind.len, amax: kind.a, truck: p.truck,
+      committed: false, hasStopped: false, spawnT: p.at, stops: 0, stopped: false, stoppedTime: 0, fuel: 0,
+      measured: p.at > this.opts.warmup,
+    };
+    ln.vehicles.push(v);
+    this.vehicles.push(v);
+  }
+
+  // ulazak u kratku traku za skretanje
+  bayFull(a, k) {
+    const b = a.lanes[k], last = b.vehicles[b.vehicles.length - 1];
+    return !!last && last.s - last.len < b.entryS + 1.5;
+  }
+  updateLane(a, ln, t, dt) {
+    const vs = ln.vehicles;
+    if (!vs.length) return;
+    for (let i = 0; i < vs.length; i++) {
+      const v = vs[i];
+      if (v.bayK == null) continue;
+      const b = a.lanes[v.bayK];
+      if (v.s >= b.entryS - 1 && !this.bayFull(a, v.bayK)) {
+        vs.splice(i, 1); i--;
+        v.s = Math.max(v.s, b.entryS); v.k = v.bayK; v.lane = b; v.bayK = null;
+        b.vehicles.push(v);
+      }
+    }
+    if (!vs.length) return;
+    const accs = new Array(vs.length);
+    for (let i = 0; i < vs.length; i++) {
+      const v = vs[i];
+      const d = ln.len - v.s;
+      // detektor 30 m ispred linije (za adaptivni semafor)
+      if (d < 32 && d > 0) ln.detT = t;
+      // odluka o ulasku u raskrsnicu – samo prvo vozilo koje još nema dozvolu
+      const C = this.controller;
+      if (v.bayK == null && (!v.committed || C.dynamic) && (i === 0 || vs[i - 1].committed)) {
+        if (C.requiresStop(v) && !v.hasStopped && d < 6 && v.v < 1.5) { v.hasStopped = true; v.stopT = t; }
+        const near = d < C.decisionDist(v, d);
+        if (near && (!C.requiresStop(v) || v.hasStopped)) {
+          // ta = vreme do linije zaustavljanja (vozilo odlučuje unapred, kao vozač koji gleda prazninu)
+          const ac = v.amax * 0.8;
+          const ta = d <= 0.5 ? 0 : (-v.v + Math.sqrt(v.v * v.v + 2 * ac * d)) / ac;
+          const ok = !this.pedBlocked(v, d) && C.permit(v, t, d, ta);
+          if (ok && !v.committed) { v.committed = true; v.commitT = t; ln.plannedT = t + ta; }
+          else if (!ok && v.committed) v.committed = false; // semafor prešao u žuto/crveno, vozilo može da stane
+        } else if (C.dynamic && v.committed) v.committed = false;
+      } else if (C.dynamic && v.committed) v.committed = false;
+      // vođa
+      let gap = Infinity, dv = 0;
+      if (i > 0) {
+        const L = vs[i - 1];
+        gap = L.s - L.len - v.s; dv = v.v - L.v;
+      } else if (ln.lastEntered && ln.lastEntered.seg === 1 && ln.lastEntered.s < 40) {
+        const L = ln.lastEntered;
+        gap = d + L.s - L.len; dv = v.v - L.v;
+      }
+      if (!v.committed) {
+        const gs = d - 0.5 + IDM.s0; // vozilo staje ~0,5 m pre linije
+        if (gs < gap) { gap = gs; dv = v.v; }
+      }
+      if (v.bayK != null && this.bayFull(a, v.bayK)) { // traka za skretanje je puna: čeka na ulazu u nju
+        const gs = a.lanes[v.bayK].entryS - 1 - v.s + IDM.s0;
+        if (gs < gap) { gap = gs; dv = v.v; }
+      }
+      // željena brzina – usporavanje pred skretanje
+      const v0 = Math.min(a.v0, Math.sqrt(v.p.vT * v.p.vT + 2 * 1.5 * Math.max(0, d)));
+      accs[i] = idmAcc(v.v, v0, gap, dv, v.amax);
+    }
+    for (let i = 0; i < vs.length; i++) {
+      const v = vs[i];
+      let nv = Math.max(0, v.v + accs[i] * dt);
+      let ns = v.s + (v.v + nv) / 2 * dt;
+      if (i > 0) {
+        const L = vs[i - 1];
+        const lim = L.s - L.len - 0.5;
+        if (ns > lim) { ns = Math.max(v.s, lim); nv = Math.min(nv, L.v); }
+      }
+      if (!v.committed && ns > ln.len - 0.3) { ns = Math.max(v.s, ln.len - 0.3); nv = 0; }
+      if (v.bayK != null && this.bayFull(a, v.bayK) && ns > a.lanes[v.bayK].entryS - 1) { ns = Math.max(v.s, a.lanes[v.bayK].entryS - 1); nv = 0; }
+      this.trackVehicle(v, nv, (nv - v.v) / dt, dt);
+      v.s = ns; v.v = nv;
+    }
+    // prelazak linije zaustavljanja
+    while (vs.length && vs[0].s >= ln.len) {
+      const v = vs.shift();
+      v.s -= ln.len; v.seg = 1;
+      ln.lastEntered = v; ln.lastEntryT = t;
+      v.entryT = t;
+    }
+  }
