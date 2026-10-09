@@ -208,3 +208,162 @@ export class SignalController extends IntersectionController {
     this.manual = !!manual;
     this.cycle = this.phases.reduce((s, p) => s + p.green + this.yellow + this.allRed, 0);
   }
+
+  phaseLanes(ph) {
+    const lanes = [];
+    for (const k of Object.keys(ph.moves)) {
+      const m = this.sim.moves[k];
+      const a = this.sim.aps[m.from];
+      for (const ki of a.allowed[m.move]) if (!lanes.includes(a.lanes[ki])) lanes.push(a.lanes[ki]);
+    }
+    return lanes;
+  }
+
+  hasDemand(ph) {
+    for (const i of ph.walk || []) if (this.sim.aps[i].cw.waiting.length) return true;
+    for (const ln of this.phaseLanes(ph)) {
+      for (const v of ln.vehicles) if (ph.moves[v.key] && ln.len - v.s < 120) return true;
+    }
+    return false;
+  }
+
+  update(t, dt) {
+    this.timer += dt;
+    const ph = this.phases[this.phase];
+    if (this.stage === 'G') {
+      let end;
+      if (this.actuated) {
+        const lanes = this.phaseLanes(ph);
+        const lastDet = Math.max(-1e9, ...lanes.map((l) => l.detT));
+        const gapOut = t - lastDet > 3.0;
+        const othersWaiting = this.phases.some((p, i) => i !== this.phase && this.hasDemand(p));
+        end = this.timer >= ph.minGreen && othersWaiting && (gapOut || this.timer >= ph.maxGreen);
+      } else end = this.timer >= ph.green;
+      if (end) { this.stage = 'Y'; this.timer = 0; }
+    } else if (this.stage === 'Y' && this.timer >= this.yellow) { this.stage = 'AR'; this.timer = 0; }
+    else if (this.stage === 'AR' && this.timer >= this.allRed) {
+      let next = (this.phase + 1) % this.phases.length;
+      if (this.actuated) {
+        for (let i = 0; i < this.phases.length; i++) {
+          const c = (this.phase + 1 + i) % this.phases.length;
+          if (this.hasDemand(this.phases[c])) { next = c; break; }
+        }
+      }
+      this.phase = next; this.stage = 'G'; this.timer = 0;
+    }
+  }
+
+  permit(v, t, d, ta = 0) {
+    const ph = this.phases[this.phase];
+    const mode = ph.moves[v.key];
+    if (!mode) {
+      // dopunska zelena strelica za desno: skretanje na crveno uz ustupanje prvenstva
+      // svim vozilima kojima je upaljeno zeleno/žuto i pešacima (vozilo prilazi skoro do zaustavljanja)
+      if (v.move === 'R' && this.sim.aps[v.ap].rightArrow && d < 6 && v.v < 3) {
+        const green = this.stage === 'AR' ? null : new Set([...this.sim.conflicts[v.key]].filter((k) => ph.moves[k]));
+        return this.sim.gapOK(v, green, 6.2 + Math.max(0, ta - 1));
+      }
+      return false;
+    }
+    if (this.stage === 'G') {
+      if (mode === 'P') return this.sim.gapOK(v, null, 0);
+      return this.sim.gapOK(v, ph.yieldTo[v.key], 4.5);
+    }
+    if (this.stage === 'Y' && d < (v.v * v.v) / (2 * 3.5) + 1) return true; // ne može bezbedno da stane
+    // "sneakers": levo skretanje koje čeka na sredini raskrsnice prolazi na kraju faze
+    if (this.stage !== 'G' && mode === 'p' && d < 3 && v.v < 2 && this.timer < 2.5) return this.sim.gapOK(v, ph.yieldTo[v.key], 1.5, 0.4);
+    return false;
+  }
+
+  // zeleno za pešake na prelazu preko kraka i: samo u fazi sa pešacima, i samo dok ima
+  // dovoljno zelenog do kraja faze da pešak pređe ceo prelaz
+  walk(i) {
+    const ph = this.phases[this.phase];
+    if (this.stage !== 'G' || !ph.walk.has(i)) return false;
+    const g = this.actuated ? ph.minGreen : ph.green;
+    return this.timer <= g - this.sim.aps[i].cw.dur;
+  }
+
+  signalState(i) {
+    if (this.sim.aps[i].lanesIn === 0) return null;
+    const ph = this.phases[this.phase];
+    const st = {};
+    for (const m of Object.values(this.sim.moves)) {
+      if (m.from !== i) continue;
+      const mode = ph.moves[m.key];
+      let c = 'R';
+      if (mode && this.stage === 'G') c = mode === 'P' ? 'G' : 'g';
+      else if (mode && this.stage === 'Y') c = 'Y';
+      else if (!mode && m.move === 'R' && this.sim.aps[i].rightArrow) c = 'A';
+      if (!st[m.move] || (c !== 'R' && c !== 'A') || st[m.move] === 'R') st[m.move] = c;
+    }
+    return st;
+  }
+
+  pedState(i) {
+    if (!this.sim.aps[i].cw) return null;
+    return this.walk(i) ? 'walk' : (this.stage === 'G' && this.phases[this.phase].walk.has(i)) ? 'clear' : 'stop';
+  }
+
+  describe() {
+    return {
+      label: this.actuated ? 'Semafor – adaptivni (detektori)' : 'Semafor – fiksni plan (Webster)',
+      cycle: this.cycle,
+      lines: [
+        `Ciklus ${this.cycle} s (žuto ${this.yellow} s, sve crveno ${this.allRed} s)`,
+        ...this.phases.map((p, i) => `Faza ${i + 1}: ${p.name} – zeleno ${p.green} s${this.actuated ? ` (min ${p.minGreen}, max ${Math.round(p.maxGreen)})` : ''}${p.walk.size && !p.ped ? `, pešaci: ${[...p.walk].map((j) => this.sim.aps[j].dirName).join(', ')}` : ''}`),
+        ...(this.manual ? ['Zelena vremena zadata ručno'] : []),
+      ],
+      phases: this.phases.map((p) => ({ name: p.name, green: p.green, ped: !!p.ped, pedMin: p.pedMin, y: p.y })),
+      yellow: this.yellow, allRed: this.allRed,
+    };
+  }
+
+  analytic() {
+    const { aps } = this.sim;
+    return aps.map((a) => {
+      if (a.lanesIn === 0) return null;
+      let g = 0;
+      for (const ph of this.phases) if (Object.keys(ph.moves).some((k) => this.sim.moves[k].from === a.idx)) g += ph.green;
+      const fhv = 1 / (1 + (a.heavy ?? 0.05));
+      return a.lanesIn * SAT * fhv * Math.min(1, (g + 1) / this.cycle);
+    });
+  }
+}
+
+// ================================================================== PRVENSTVO (STOP / USTUPI)
+const GAP = { // HCM 7, dvotračni glavni put
+  majorL: { tc: 4.1, tf: 2.2 }, minorR: { tc: 6.2, tf: 3.3 }, minorT: { tc: 6.5, tf: 4.0 }, minorL: { tc: 7.1, tf: 3.5 },
+};
+
+export class PriorityController extends IntersectionController {
+  constructor(sim, params) {
+    super(sim, params);
+    const { aps, moves } = sim;
+    let major = params.major;
+    if (!major) {
+      const axes = pairApproaches(aps).map((ax) => ({ ax, w: ax.reduce((s, i) => s + aps[i].volume + (aps[i].classRank || 0) * 300, 0) }));
+      axes.sort((x, y) => y.w - x.w);
+      major = axes[0]?.ax || [];
+      if (major.length === 1 && axes[1]) major = [...major, ...axes[1].ax.slice(0, 1)];
+    }
+    this.major = new Set(major);
+    this.rank = {}; this.gap = {};
+    for (const m of Object.values(moves)) {
+      const maj = this.major.has(m.from);
+      let r, g;
+      if (maj) { r = m.move === 'L' ? 2 : 1; g = m.move === 'L' ? GAP.majorL : null; }
+      else { r = m.move === 'R' ? 2 : m.move === 'T' ? 3 : 4; g = m.move === 'R' ? GAP.minorR : m.move === 'T' ? GAP.minorT : GAP.minorL; }
+      this.rank[m.key] = r; this.gap[m.key] = g;
+    }
+    this.yieldTo = {};
+    for (const k of Object.keys(moves)) this.yieldTo[k] = new Set([...sim.conflicts[k]].filter((c) => this.rank[c] < this.rank[k]));
+    // kalibrisani tc po pokretu (cilj: HCM 7 kapacitet pokreta, Harders)
+    this.tcSim = {};
+    for (const k of Object.keys(moves)) {
+      const g = this.gap[k]; if (!g) continue;
+      const vc = [...this.yieldTo[k]].reduce((s, c) => s + moves[c].volume, 0);
+      this.tcSim[k] = calibratedTc(vc, harders(vc, g.tc, g.tf), g.tf, PriorityController.TM, g.tc);
+    }
+  }
+  static TM = 1.2;
