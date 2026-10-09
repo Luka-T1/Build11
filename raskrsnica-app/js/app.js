@@ -278,3 +278,154 @@ function drawLabels() {
     L.marker(ll, { interactive: false, icon: L.divIcon({ className: 'ap-label', html: `<span>${compass(a.bearing)} · ${Math.round(a.volume)} voz/h</span>`, iconSize: null }) }).addTo(labelLayer);
   }
 }
+
+function setView(v) {
+  state.view = v;
+  $$('#viewToggle button').forEach((b) => b.classList.toggle('active', b.dataset.view === v));
+  if (!state.scene || anim) return;
+  const editing = !$('#palette').hidden;
+  let sim = null, ghost = null;
+  try {
+    if (v === 'existing') sim = new Simulation(curScene(), exDesign(), { seed: 1 });
+    else if (designIds().length >= 2) sim = new Simulation(curScene(), prDesign(), { seed: 1 });
+    if (v === 'proposal' && editing) ghost = new Simulation(curScene(), exDesign(), { seed: 1 });
+  } catch (e) { console.error(e); toast('Greška u prikazu: ' + e.message); }
+  if (v === 'proposal') state.prSim = sim;
+  canvas.set(sim, state.proj, null, { ghost, sel: v === 'proposal' && editing ? state.sel : null, target: v === 'proposal' && editing && ['signal', 'roundabout', 'erase'].includes(state.tool) });
+  drawLabels();
+}
+$$('#viewToggle button').forEach((b) => b.addEventListener('click', () => { stopAnim(); setView(b.dataset.view); }));
+
+function invalidate() { if (state.results) { state.results = null; enableSteps(3); } }
+
+// ------------------------------------------------------------------ KORAK 2: podaci
+function updateExParamsUI() {
+  $('#exCycleWrap').hidden = !state.exKey.startsWith('signal');
+  $('#exRadiusWrap').hidden = !state.exKey.startsWith('roundabout');
+  $('#exCycle').value = typeof state.exParams.cycle === 'number' ? state.exParams.cycle : '';
+  $('#exRadius').value = state.exParams.radius || defaultRadius(state.exKey);
+}
+$('#exType').addEventListener('change', (e) => { state.exKey = e.target.value; state.exParams = state.exKey.startsWith('roundabout') ? { radius: defaultRadius(state.exKey) } : {}; updateExParamsUI(); invalidate(); setView('existing'); });
+$('#exCycle').addEventListener('change', (e) => { const v = +e.target.value; state.exParams.cycle = v >= 30 ? v : 'auto'; invalidate(); setView('existing'); });
+$('#exRadius').addEventListener('change', (e) => { state.exParams.radius = Math.max(8, Math.min(45, +e.target.value || 16)); invalidate(); setView('existing'); });
+
+function refreshData() { renderHourChart(); renderApList(); drawLabels(); }
+
+// dnevni profil – 24 stubića, klik ili prevlačenje bira sat
+function renderHourChart() {
+  const svg = $('#hourChart');
+  const totals = Array.from({ length: 24 }, (_, h) => curScene(h).approaches.reduce((s, a) => s + (a.lanesIn ? a.volume : 0), 0));
+  const max = Math.max(...totals, 1);
+  const counted = new Set(Object.keys(state.scene.counts || {}).map(Number));
+  svg.innerHTML = totals.map((t, h) => {
+    const hgt = Math.max(2, 44 * t / max);
+    return `<rect x="${h * 10 + 1}" y="${48 - hgt}" width="8" height="${hgt}" rx="1" class="${h === state.hour ? 'sel' : counted.has(h) ? 'counted' : ''}"><title>${hourLabel(h)}: ${Math.round(t)} voz/h</title></rect>`;
+  }).join('') + '<rect class="hit" x="0" y="0" width="240" height="48"/>';
+  $('#hourLabel').textContent = `${hourLabel(state.hour)} · ${Math.round(totals[state.hour])} voz/h`;
+  const hrs = [...counted].sort((a, b) => a - b);
+  $('#profileNote').textContent = hrs.length ? `Brojanje: ${hourLabel(hrs[0])} … ${hourLabel(hrs[hrs.length - 1])}` : '';
+}
+(() => {
+  const svg = $('#hourChart');
+  const pick = (e) => {
+    const r = svg.getBoundingClientRect();
+    const h = Math.max(0, Math.min(23, Math.floor((e.clientX - r.left) / r.width * 24)));
+    if (h !== state.hour) { state.hour = h; invalidate(); refreshData(); setView(state.view); }
+  };
+  let down = false;
+  svg.addEventListener('pointerdown', (e) => { down = true; svg.setPointerCapture(e.pointerId); pick(e); });
+  svg.addEventListener('pointermove', (e) => down && pick(e));
+  svg.addEventListener('pointerup', () => (down = false));
+})();
+
+function renderApList() {
+  const sc = curScene();
+  const box = $('#apList');
+  const open = new Set($$('#apList details[open]').map((d) => d.dataset.i));
+  box.innerHTML = sc.approaches.map((a, i) => {
+    const t = a.traffic;
+    const tt = t ? `<p class="note">TomTom: ${t.currentSpeed} od ${t.freeFlowSpeed} km/h (zagušenje ${t.congestion}%, pouzdanost ${t.confidence}). Mereno u ${t.hour} h, svedeno na osnovni sat ×${t.toPeak}.</p>` : '';
+    const cw = a.crosswalk?.on;
+    return `<details class="row" data-i="${i}" ${open.has(String(i)) ? 'open' : ''}>
+      <summary><span class="dir">${compass(a.bearing)}</span><span class="nm"><b>${esc(a.name) || 'Bez naziva'}</b><span>${a.lanesIn} ul. / ${a.lanesOut} izl. traka · ${srcBadge(a.source)}${cw ? ' · prelaz' : ''}</span></span><span class="vol num">${a.lanesIn ? Math.round(a.volume) : '–'}<small>voz/h</small></span><svg class="chev"><use href="#i-chevron"/></svg></summary>
+      <div class="row-body">
+        <div class="fields">
+          <label>Ulazne trake <input type="number" min="0" max="5" data-f="lanesIn" value="${a.lanesIn}"></label>
+          <label>Izlazne trake <input type="number" min="0" max="5" data-f="lanesOut" value="${a.lanesOut}"></label>
+          <label>Brzina, km/h <input type="number" min="10" max="130" data-f="speed" value="${a.speed}"></label>
+        </div>
+        <div class="fields">
+          <label>Protok, voz/h <input type="number" min="0" max="5000" step="10" data-f="volume" value="${Math.round(a.volume)}" ${a.lanesIn ? '' : 'disabled'}></label>
+          <label>Levo / pravo / desno, % <span class="split"><input type="number" min="0" max="100" data-f="L" value="${a.split.L}"><input type="number" min="0" max="100" data-f="T" value="${a.split.T}"><input type="number" min="0" max="100" data-f="R" value="${a.split.R}"></span></label>
+          <label>Teška, % <input type="number" min="0" max="60" data-f="heavy" value="${Math.round(a.heavy * 100)}"></label>
+        </div>
+        <label class="check"><input type="checkbox" data-f="cw" ${cw ? 'checked' : ''}> Pešački prelaz preko ovog kraka</label>
+        ${cw ? `<div class="fields"><label>Pešaka na sat <input type="number" min="0" max="5000" step="10" data-f="peds" value="${a.crosswalk.peds || 0}"></label></div>` : ''}
+        ${tt}
+      </div></details>`;
+  }).join('');
+  box.querySelectorAll('input').forEach((inp) => inp.addEventListener('change', () => onApEdit(+inp.closest('details').dataset.i, inp)));
+}
+
+function onApEdit(i, inp) {
+  const a = state.scene.approaches[i];
+  const f = inp.dataset.f, v = Math.max(0, +inp.value || 0);
+  const h = state.hour, counts = state.scene.counts;
+  const countSlot = () => {
+    // kada postoji brojanje, ručna izmena se upisuje za izabrani sat
+    const cur = curScene().approaches[i];
+    counts[h] ||= {};
+    const c = counts[h][a.id] || { L: cur.volume * cur.split.L / 100, T: cur.volume * cur.split.T / 100, R: cur.volume * cur.split.R / 100, heavy: cur.heavy };
+    c.manual = true; counts[h][a.id] = c; return c;
+  };
+  if (f === 'volume') {
+    if (counts) { const c = countSlot(); const tot = c.L + c.T + c.R || 1; for (const m of 'LTR') c[m] = (tot > 1 ? c[m] / tot : a.split[m] / 100) * v; }
+    else { a.volume = Math.round(v * (profile()[baseHour()] / (profile()[h] || 1))); a.source = 'ručni unos'; }
+  } else if (f === 'L' || f === 'T' || f === 'R') {
+    if (counts && (counts[h]?.[a.id])) { const c = countSlot(); const tot = c.L + c.T + c.R; c[f] = tot * v / 100; }
+    else a.split[f] = v;
+  } else if (f === 'heavy') { a.heavy = Math.min(0.6, v / 100); if (counts?.[h]?.[a.id]) counts[h][a.id].heavy = a.heavy; }
+  else if (f === 'cw') a.crosswalk = inp.checked ? { ...(a.crosswalk || {}), on: true, peds: a.crosswalk?.peds || 100 } : { ...(a.crosswalk || {}), on: false };
+  else if (f === 'peds') a.crosswalk = { ...(a.crosswalk || {}), on: true, peds: Math.round(v * (profile()[baseHour()] / (profile()[h] || 1))) };
+  else if (f === 'lanesIn' || f === 'lanesOut') { a[f] = Math.min(5, Math.round(v)); delete a.turns; if (f === 'lanesIn' && a[f] > 0 && !a.volume) a.volume = classInfo(a.highway).vol * a[f]; }
+  else a[f] = v;
+  invalidate(); refreshData(); renderDesign(); setView(state.view);
+}
+
+// --- uvoz brojanja
+$('#fileCounts').addEventListener('change', async (e) => {
+  const f = e.target.files[0]; e.target.value = '';
+  if (!f || !state.scene) return;
+  const st = $('#status2');
+  setStatus(st, `Čitam ${esc(f.name)}…`);
+  try {
+    let parsed = null, lastErr = null;
+    const tryRows = (rows) => { try { parsed = parseCounts(rows, state.scene.approaches); return true; } catch (err) { lastErr = err; return false; } };
+    if (/\.csv$/i.test(f.name)) tryRows(parseCSV(await f.text()));
+    else {
+      if (!window.XLSX) throw new Error('Biblioteka za Excel nije učitana. Sačuvajte tabelu kao CSV i probajte ponovo.');
+      const wb = XLSX.read(await f.arrayBuffer(), { type: 'array', cellDates: true });
+      for (const name of wb.SheetNames) if (tryRows(XLSX.utils.sheet_to_json(wb.Sheets[name], { header: 1, raw: true, defval: '' }))) break;
+    }
+    if (!parsed) throw lastErr || new Error('Tabela nije prepoznata.');
+    applyCounts(state.scene, parsed);
+    state.hour = parsed.peak;
+    invalidate(); refreshData(); renderDesign(); setView('existing');
+    setStatus(st, `Uvezeno ${parsed.rows} redova${parsed.quarterly ? ' (15-min intervali sabrani u sate)' : ''}. Vršni sat: ${hourLabel(parsed.peak)}.${parsed.warnings.length ? '<br>' + parsed.warnings.map(esc).join('<br>') : ''}`, parsed.warnings.length ? '' : 'ok');
+  } catch (err) {
+    console.error(err);
+    setStatus(st, esc(err.message), 'err');
+  }
+});
+$('#btnTemplate').addEventListener('click', () => {
+  if (!state.scene) return;
+  const rows = templateRows(state.scene);
+  if (window.XLSX) {
+    const wb = XLSX.utils.book_new();
+    const ws = XLSX.utils.aoa_to_sheet(rows);
+    ws['!cols'] = [{ wch: 7 }, { wch: 8 }, { wch: 24 }, { wch: 8 }, { wch: 8 }, { wch: 8 }, { wch: 9 }, { wch: 8 }];
+    XLSX.utils.book_append_sheet(wb, ws, 'Brojanje');
+    XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(TEMPLATE_HELP), 'Uputstvo');
+    XLSX.writeFile(wb, 'brojanje-sablon.xlsx');
+  } else download('brojanje-sablon.csv', '﻿' + rows.map((r) => r.join(';')).join('\n'), 'text/csv');
+});
