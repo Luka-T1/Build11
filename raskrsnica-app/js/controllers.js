@@ -367,3 +367,142 @@ export class PriorityController extends IntersectionController {
     }
   }
   static TM = 1.2;
+
+  // stopLegs: krakovi sa znakom STOP kada ih projektant postavi pojedinačno (ostali sporedni imaju "ustupi")
+  requiresStop(v) {
+    if (this.major.has(v.ap)) return false;
+    if (Array.isArray(this.params.stopLegs)) return this.params.stopLegs.includes(v.ap);
+    return this.params.stop !== false;
+  }
+  signFor(i) { return this.major.has(i) ? null : this.requiresStop({ ap: i }) ? 'stop' : 'yield'; }
+  decisionDist(v) { return this.rank[v.key] === 1 ? 90 : this.requiresStop(v) ? 6 : 60; }
+
+  permit(v, t, d, ta = 0) {
+    const g = this.gap[v.key];
+    if (!g) return this.sim.gapOK(v, null, 0);
+    // kod STOP znaka vreme sleđenja nastaje fizički (zaustavljanje + polazak), kod "ustupi" se kontroliše tf
+    if (!this.requiresStop(v) && !this.followUpOK(v, t, g.tf, ta)) return false;
+    // kod STOP-a tc se meri od zaustavljenog vozila na liniji (ta do ~1 s je već sadržano u tc)
+    return this.sim.gapOK(v, this.yieldTo[v.key], this.tcSim[v.key] + (this.requiresStop(v) ? Math.max(0, ta - 1) : ta));
+  }
+
+  describe() {
+    const names = [...this.major].map((i) => this.sim.aps[i].name || i).join(' – ');
+    const label = this.params.none ? 'Bez saobraćajnih znakova (glavni pravac uzet po opterećenju)'
+      : Array.isArray(this.params.stopLegs) ? 'Znakovi STOP / ustupi prvenstvo na sporednim krakovima'
+      : this.params.stop === false ? 'Prvenstvo prolaza (znak "Ukrštanje sa putem sa prvenstvom")' : 'Raskrsnica sa znakom STOP na sporednom putu';
+    return { label, lines: [`Glavni pravac: ${names}`, 'Kritični intervali (HCM): levo s glavnog 4,1 s; sporedni desno 6,2 s, pravo 6,5 s, levo 7,1 s'] };
+  }
+
+  analytic() {
+    const { aps, moves } = this.sim;
+    return aps.map((a) => {
+      if (a.lanesIn === 0) return null;
+      if (this.major.has(a.idx)) return a.lanesIn * SAT;
+      let cap = 0, vol = 0;
+      for (const m of Object.values(moves)) {
+        if (m.from !== a.idx) continue;
+        const vc = [...this.yieldTo[m.key]].reduce((s, k) => s + moves[k].volume, 0);
+        const g = this.gap[m.key];
+        const c = 3600 / g.tf * Math.exp(-vc * (g.tc - g.tf / 2) / 3600);
+        cap += m.volume / Math.max(c, 1); vol += m.volume;
+      }
+      return vol > 0 ? vol / cap : null; // kapacitet zajedničke trake: Σv / Σ(v/c)
+    });
+  }
+}
+
+// ================================================================== SVE-STOP
+export class AllWayStopController extends IntersectionController {
+  requiresStop() { return true; }
+  signFor() { return 'stop'; }
+  permit(v, t) {
+    if (!this.sim.gapOK(v, null, 0)) return false;
+    if (t - (this.lastEntry || -1e9) < 1.0) return false;
+    const conf = this.sim.conflicts[v.key];
+    for (const a of this.sim.aps) {
+      if (a.idx === v.ap) continue;
+      for (const ln of a.lanes) {
+        const u = ln.vehicles.find((x) => !x.committed);
+        if (!u || !u.hasStopped || !conf.has(u.key)) continue;
+        if (u.stopT < v.stopT || (u.stopT === v.stopT && u.id < v.id)) return false;
+      }
+    }
+    if (!this.followUpOK(v, t, 3.5)) return false;
+    this.lastEntry = t;
+    return true;
+  }
+  describe() { return { label: 'Raskrsnica sa STOP znakom na svim prilazima', lines: ['Redosled: ko prvi stane, prvi prolazi'] }; }
+  analytic() {
+    const tot = this.sim.aps.reduce((s, a) => s + a.volume, 0) || 1;
+    return this.sim.aps.map((a) => (a.lanesIn ? Math.max(250, 1600 * a.volume / tot) * (a.lanesIn > 1 ? 1.2 : 1) : null));
+  }
+}
+
+// ================================================================== KRUŽNI TOK
+export class RoundaboutController extends IntersectionController {
+  constructor(sim, params) {
+    super(sim, params);
+    // HCM 7 (jedn. 22-1..22-4): 1 traka c = 1380·e^(−0.00102·vc); 2 trake: desna 1420·e^(−0.00085·vc), leva 1350·e^(−0.00092·vc)
+    this.g = sim.ringLanes > 1 ? { tc: 4.4, tf: 2.55 } : { tc: 5.0, tf: 2.6 };
+    this.vc = this.conflictingFlows();
+    this.tcSim = this.vc.map((vc, i) => {
+      if (vc == null) return this.g.tc;
+      const c = sim.ringLanes > 1 ? 1420 * Math.exp(-0.00085 * vc) : 1380 * Math.exp(-0.00102 * vc);
+      // dodatna empirijska korekcija za jako opterećen prsten (dobijena validacijom, tests/validation.test.mjs)
+      return calibratedTc(vc, c, this.g.tf, RoundaboutController.TM, this.g.tc) - 0.7 * Math.min(1, Math.max(0, (vc - 450) / 450));
+    });
+  }
+  static TM = 2.6;
+  decisionDist() { return 60; }
+  permit(v, t, d, ta = 0) {
+    // −0,2 s: kompenzacija vremena ubrzanja u simulaciji (kalibrisano na 1380 voz/h pri vc = 0)
+    // jednotračni kružni tok ima jednu ulaznu traku: sve trake prilaza se ulivaju u nju
+    if (this.sim.ringLanes === 1) {
+      const lanes = this.sim.aps[v.ap].lanes;
+      const last = Math.max(...lanes.map((l) => Math.max(l.lastEntryT, l.plannedT ?? -1e9)));
+      if (t + ta - last < this.g.tf - 0.2) return false;
+    } else if (!this.followUpOK(v, t, this.g.tf - 0.2, ta)) return false;
+    return this.sim.gapOK(v, null, this.tcSim[v.ap] + Math.max(0, ta - 1));
+  }
+  describe() {
+    return { label: `Kružni tok – ${this.sim.ringLanes === 1 ? 'jednotračni' : 'dvotračni'}`, lines: [`Spoljni poluprečnik ${this.sim.R} m`, `Kapacitet ulaza po HCM 7; interval sleđenja ${this.g.tf} s`] };
+  }
+  // konfliktni (kružni) tok ispred svakog ulaza [voz/h]
+  conflictingFlows() {
+    const { aps, moves } = this.sim;
+    const ang = (i) => bearingToAngle(aps[i].bearing);
+    // krug se obilazi suprotno kazaljci; tok a→b prolazi ispred ulaza i ako je i između a i b
+    return aps.map((a) => {
+      if (a.lanesIn === 0) return null;
+      let vc = 0;
+      for (const m of Object.values(moves)) {
+        if (m.from === a.idx || m.to === a.idx) continue;
+        const span = mod2pi(ang(m.to) - ang(m.from) - 0.01);
+        if (mod2pi(ang(a.idx) - ang(m.from)) < span) vc += m.volume;
+      }
+      return vc;
+    });
+  }
+  analytic() {
+    return this.vc.map((vc, i) => {
+      if (vc == null) return null;
+      const a = this.sim.aps[i];
+      if (this.sim.ringLanes > 1 && a.lanesIn > 1) return 1420 * Math.exp(-0.00085 * vc) + 1350 * Math.exp(-0.00092 * vc);
+      return (this.sim.ringLanes > 1 ? 1420 * Math.exp(-0.00085 * vc) : 1380 * Math.exp(-0.00102 * vc));
+    });
+  }
+}
+
+export const CONTROLLER_TYPES = {
+  signal: SignalController,
+  priority: PriorityController,
+  allstop: AllWayStopController,
+  roundabout: RoundaboutController,
+};
+
+export function createController(sim, design) {
+  const C = CONTROLLER_TYPES[design.type];
+  if (!C) throw new Error('Nepoznat tip raskrsnice: ' + design.type);
+  return new C(sim, design.params || {});
+}
