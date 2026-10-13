@@ -639,3 +639,161 @@ export class Simulation {
     }
     return this.results();
   }
+
+  results() {
+    const T = this.opts.duration;
+    const tEnd = this.t;
+    // vozila koja nisu stigla da izađu (zagušenje) – uračunati njihovo dosadašnje kašnjenje
+    const unfinished = this.aps.map(() => ({ n: 0, delay: 0, fuel: 0, co2: 0, tt: 0, stops: 0 }));
+    for (const v of this.vehicles) {
+      if (!v.measured) continue;
+      const tt = tEnd - v.spawnT;
+      const dGuess = Math.max(0, tt - v.p.ff * 0.5);
+      const u = unfinished[v.ap];
+      u.n++; u.delay += dGuess; u.tt += tt; u.stops += v.stops; u.fuel += v.fuel; u.co2 += v.fuel * (v.truck ? 2.64 : 2.35);
+    }
+    this.aps.forEach((a, i) => this.pending[i].forEach((p) => {
+      if (p.at > this.opts.warmup) {
+        const u = unfinished[i], f = 0.00028 * (tEnd - p.at) * (p.truck ? 3.2 : 1);
+        u.n++; u.delay += tEnd - p.at; u.tt += tEnd - p.at; u.stops += 1; u.fuel += f; u.co2 += f * 2.4;
+      }
+    }));
+
+    const per = this.aps.map((a, i) => {
+      const s = this.stats.ap[i];
+      const u = unfinished[i];
+      const n = s.n + u.n;
+      const delay = n ? (s.delay + u.delay) / n : 0;
+      const q = s.qSamples.slice().sort((x, y) => x - y);
+      return {
+        id: a.id, name: a.name, dir: compass(a.bearing), lanesIn: a.lanesIn,
+        demand: Math.round(a.volume), arrivals: Math.round(s.arrivals * 3600 / T),
+        served: Math.round(s.exits * 3600 / T), unfinished: u.n,
+        delay, tt: n ? (s.tt + u.tt) / n : 0, stopsPerVeh: n ? (s.stops + u.stops) / n : 0,
+        nMeas: s.n, queueMax: s.qMaxM, queue95: q.length ? q[Math.floor(q.length * 0.95)] : 0,
+        queueAvg: q.length ? q.reduce((x, y) => x + y, 0) / q.length : 0, queueMaxVeh: s.qMaxV,
+        fuel: s.fuel + u.fuel, co2: s.co2 + u.co2,
+      };
+    }).filter((r, i) => this.aps[i].lanesIn > 0);
+
+    const sum = (f) => per.reduce((x, r) => x + f(r), 0);
+    const nServed = this.stats.done.length;
+    const nAll = nServed + sum((r) => r.unfinished);
+    const totDelay = sum((r) => r.delay * (r.nMeas + r.unfinished));
+    const fuel = sum((r) => r.fuel), co2 = sum((r) => r.co2);
+    const byMove = { L: [], T: [], R: [] };
+    for (const d of this.stats.done) byMove[d.move].push(d.delay);
+    return {
+      design: this.design,
+      controller: this.controller.describe(),
+      perApproach: per,
+      total: {
+        demand: sum((r) => r.demand),
+        throughput: Math.round(this.stats.exitedInPeriod * 3600 / T),
+        delay: nAll ? totDelay / nAll : 0,
+        tt: nAll ? (this.stats.done.reduce((x, d) => x + d.tt, 0) + unfinished.reduce((x, u) => x + u.tt, 0)) / nAll : 0,
+        stops: nAll ? (this.stats.done.reduce((x, d) => x + d.stops, 0) + unfinished.reduce((x, u) => x + u.stops, 0)) / nAll : 0,
+        queueMax: Math.max(0, ...per.map((r) => r.queueMax)),
+        queue95: Math.max(0, ...per.map((r) => r.queue95)),
+        unfinished: sum((r) => r.unfinished),
+        fuelPerVeh: nAll ? fuel / nAll : 0,
+        co2PerHour: co2 * 3600 / T,
+        fuelPerHour: fuel * 3600 / T,
+        vehHoursDelay: totDelay / 3600 * 3600 / T,
+      },
+      peds: this.aps.filter((a) => a.cw).map((a) => {
+        const c = a.cw;
+        // pešaci koji još čekaju ulaze u prosek
+        let n = c.n, del = c.delay;
+        for (const w of c.waiting) if (w.measured) { n++; del += tEnd - w.at; }
+        return { id: a.id, name: a.name, dir: compass(a.bearing), peds: c.peds, n, delay: n ? del / n : 0, maxWait: Math.max(c.maxWait, ...c.waiting.map((w) => tEnd - w.at), 0), len: c.len };
+      }),
+      banned: this.banned.map((b) => ({ ...b, dir: compass(this.aps[b.from].bearing), name: this.aps[b.from].name })),
+      byMove: Object.fromEntries(Object.entries(byMove).map(([k, arr]) => [k, arr.length ? arr.reduce((x, y) => x + y, 0) / arr.length : null])),
+      timeline: this.stats.timeline,
+    };
+  }
+
+  // pozicija vozila u lokalnim koordinatama [x, y, pravac]
+  pose(v) {
+    if (v.seg === 0) return pointAt(v.lane.path, v.s);
+    if (v.seg === 1) return pointAt(v.p.path, v.s);
+    return pointAt(v.p.out.path, v.s);
+  }
+}
+
+function idmAcc(v, v0, gap, dv, amax) {
+  const sStar = IDM.s0 + Math.max(0, v * IDM.T + v * dv / (2 * Math.sqrt(amax * IDM.b)));
+  const free = 1 - Math.pow(v / Math.max(v0, 0.1), 4);
+  const inter = gap === Infinity ? 0 : (sStar / Math.max(gap, 0.1)) ** 2;
+  return Math.max(-9, amax * (free - inter));
+}
+
+function polylinesCross(p, q) {
+  // vraća [s duž p, s duž q] prve tačke preseka ili null
+  let sp = 0;
+  for (let i = 1; i < p.length; i++) {
+    let sq = 0;
+    for (let j = 1; j < q.length; j++) {
+      const t = segIntersectT(p[i - 1], p[i], q[j - 1], q[j]);
+      if (t) return [sp + t[0] * dist(p[i - 1], p[i]), sq + t[1] * dist(q[j - 1], q[j])];
+      sq += dist(q[j - 1], q[j]);
+    }
+    sp += dist(p[i - 1], p[i]);
+  }
+  return null;
+}
+function segIntersectT(a, b, c, d) {
+  if (!segmentsIntersect(a, b, c, d)) return null;
+  const r = [b[0] - a[0], b[1] - a[1]], s = [d[0] - c[0], d[1] - c[1]];
+  const den = r[0] * s[1] - r[1] * s[0];
+  if (Math.abs(den) < 1e-9) return null;
+  const t = ((c[0] - a[0]) * s[1] - (c[1] - a[1]) * s[0]) / den;
+  const u = ((c[0] - a[0]) * r[1] - (c[1] - a[1]) * r[0]) / den;
+  return [t, u];
+}
+
+// Pokreće više ponavljanja sa različitim seed-om i usrednjava rezultate (statistička pouzdanost)
+export function runReplications(scene, design, opts = {}, reps = 3, onProgress) {
+  const all = [];
+  for (let r = 0; r < reps; r++) {
+    const sim = new Simulation(scene, design, { ...opts, seed: (opts.seed || 1) + r });
+    all.push(sim.runAll((p) => onProgress && onProgress((r + p) / reps)));
+  }
+  return averageResults(all);
+}
+
+export function averageResults(all) {
+  const n = all.length;
+  const avg = (f) => all.reduce((s, r) => s + f(r), 0) / n;
+  const base = all[0];
+  const total = {};
+  for (const k of Object.keys(base.total)) total[k] = avg((r) => r.total[k]);
+  const delays = all.map((r) => r.total.delay);
+  const mean = total.delay;
+  const sd = Math.sqrt(delays.reduce((s, d) => s + (d - mean) ** 2, 0) / Math.max(1, n - 1));
+  total.delayCI = n > 1 ? 1.96 * sd / Math.sqrt(n) : 0;
+  const perApproach = base.perApproach.map((p, i) => {
+    const o = { ...p };
+    for (const k of Object.keys(p)) if (typeof p[k] === 'number') o[k] = avg((r) => r.perApproach[i][k]);
+    return o;
+  });
+  const byMove = {};
+  for (const m of ['L', 'T', 'R']) {
+    const vals = all.map((r) => r.byMove[m]).filter((x) => x != null);
+    byMove[m] = vals.length ? vals.reduce((a, b) => a + b, 0) / vals.length : null;
+  }
+  const len = Math.min(...all.map((r) => r.timeline.length));
+  const timeline = [];
+  for (let i = 0; i < len; i++) {
+    timeline.push({
+      min: base.timeline[i].min,
+      queue: avg((r) => r.timeline[i].queue),
+      served: avg((r) => r.timeline[i].served),
+    });
+  }
+  const peds = base.peds.map((p, i) => ({ ...p, delay: avg((r) => r.peds[i].delay), maxWait: avg((r) => r.peds[i].maxWait), n: avg((r) => r.peds[i].n) }));
+  const pn = peds.reduce((x, p) => x + p.n, 0);
+  total.pedDelay = pn ? peds.reduce((x, p) => x + p.delay * p.n, 0) / pn : null;
+  return { design: base.design, controller: base.controller, perApproach, total, byMove, timeline, peds, banned: base.banned, reps: n };
+}
