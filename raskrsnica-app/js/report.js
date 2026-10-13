@@ -104,3 +104,127 @@ function losScale(dEx, dPr, type) {
   }).join('');
   return `<div class="los-scale">${segs}<i class="mk ex" style="left:${x(dEx)}%"></i><i class="mk pr" style="left:${x(dPr)}%"></i></div>`;
 }
+
+export function renderReport(el, data) {
+  const { ex, pr, exType, prType, exLabel, prLabel, analytic } = data;
+  const v = verdict(data);
+  const rel = data.reliability;
+  const p = pct(ex.total.delay, pr.total.delay);
+  const sv = savings(data);
+  const big = (val, cls) => `<b class="${cls}">${val}</b>`;
+  const tile = (key) => {
+    const k = KPIS.find((x) => x.key === key);
+    const a = ex.total[k.key], b = pr.total[k.key];
+    const q = pct(a, b);
+    const cls = q == null || Math.abs(q) < 3 ? 'same' : (k.better === 'low') === (q < 0) ? 'better' : 'worse';
+    const m = Math.max(a || 0, b || 0, 1e-9);
+    return `<button type="button" class="kpi" data-kpi="${k.key}" title="${k.help}">
+      <span class="k-l">${k.label}</span>
+      <span class="k-ch ${cls}">${q == null || !isFinite(q) ? '–' : (q > 0 ? '+' : '−') + fmt(Math.abs(q)) + '%'}</span>
+      <span class="bars"><i class="ex" style="width:${(a || 0) / m * 100}%"></i><em>${fmt(a, k.d)}</em></span>
+      <span class="bars"><i class="pr" style="width:${(b || 0) / m * 100}%"></i><em>${fmt(b, k.d)}</em></span>
+      <span class="k-u">${k.unit}</span></button>`;
+  };
+  const banned = (pr.banned || []).filter((b) => b.volume > 0);
+  const hasPeds = (ex.peds || []).length || (pr.peds || []).length;
+
+  el.innerHTML = `
+    <div class="hero ${v.cls}">
+      <div class="hero-los">
+        <div class="lc">${losTag(v.lEx, 'xl')}<span>${fmt(ex.total.delay)} s</span><small>Postojeće</small></div>
+        <svg class="hero-arrow" viewBox="0 0 40 20"><path d="M2 10h32M26 3l8 7-8 7"/></svg>
+        <div class="lc">${losTag(v.lPr, 'xl')}<span>${fmt(pr.total.delay)} s</span><small>Predlog</small></div>
+      </div>
+      <div class="hero-pct ${v.cls}">${p == null ? '–' : (p > 0 ? '+' : '−') + fmt(Math.abs(p)) + '%'}<small>kašnjenje</small></div>
+      ${losScale(ex.total.delay, pr.total.delay, prType)}
+      <div class="hero-meta"><span class="dot ex"></span>${esc(exLabel)} <span class="dot pr"></span>${esc(prLabel)}</div>
+    </div>
+    <div class="tiles2">
+      <div class="big-tile ${sv.eur >= 0 ? 'good' : 'bad'}" title="${sv.basis}"><small>€ / godina</small>${big(fmt(Math.abs(sv.eur)), '')}<small>${fmt(Math.abs(sv.vehH))} voz·h ${sv.eur >= 0 ? 'ušteda' : 'gubitak'}</small></div>
+      <div class="big-tile" title="Odnos propuštenih vozila i zahteva"><small>Propušteno</small>${big(fmt(pr.total.throughput / Math.max(1, pr.total.demand) * 100) + '%', pr.total.throughput >= pr.total.demand * 0.95 ? 'good' : 'bad')}<small>${fmt(pr.total.throughput)} / ${fmt(pr.total.demand)} voz/h</small></div>
+    </div>
+    <div class="kpis">${TILE_KPIS.map(tile).join('')}</div>
+
+    <div class="group viz">
+      <div class="viz-head"><div class="chips" id="metricChips">${METRICS.map((m) => `<button type="button" data-m="${m.key}" class="${ui.metric === m.key ? 'on' : ''}">${m.label}</button>`).join('')}</div></div>
+      <div class="radial-wrap">
+        <svg id="radial" viewBox="-132 -132 264 264" role="img" aria-label="Ulice"></svg>
+        <div class="seg small" id="radialSide"><button type="button" data-s="ex" class="${ui.side === 'ex' ? 'on' : ''}">Postojeće</button><button type="button" data-s="pr" class="${ui.side === 'pr' ? 'on' : ''}">Predlog</button></div>
+        <div class="radial-tip" id="radialTip"></div>
+      </div>
+      <div class="chart"><canvas id="chDelay"></canvas></div>
+    </div>
+    <div class="group"><h3>Red tokom simulacije</h3><div class="chart"><canvas id="chQueue"></canvas></div></div>
+    <div class="group"><h3>Kašnjenje po smeru</h3><div class="chart sm"><canvas id="chMove"></canvas></div></div>
+    ${data.hourly?.length > 1 ? '<div class="group"><h3>Tokom dana</h3><div class="chart"><canvas id="chHours"></canvas></div></div>' : ''}
+    ${hasPeds ? '<div class="group"><h3>Pešaci</h3><div class="chart sm"><canvas id="chPeds"></canvas></div></div>' : ''}
+    ${banned.length ? `<div class="group"><h3>Zabranjeni pokreti</h3><div class="ban-chips">${banned.map((b) => `<span class="chip">${b.dir} ${b.move === 'L' ? '↰' : b.move === 'R' ? '↱' : '↑'} ${fmt(b.volume)} voz/h</span>`).join('')}</div></div>` : ''}
+    <details class="group plan"><summary>Tabela i plan upravljanja</summary>${detailTable(data)}
+      <p><b>${ex.controller.label}</b></p>${ex.controller.lines.map((l) => `<p class="hint">${l}</p>`).join('')}
+      <p><b>${pr.controller.label}</b></p>${pr.controller.lines.map((l) => `<p class="hint">${l}</p>`).join('')}
+      ${rel ? `<p class="hint">Pouzdanost podataka: ${rel.label}. ${rel.text}</p>` : ''}
+      <p class="hint">${ex.reps} ponavljanja · ±${fmt(ex.total.delayCI, 1)} / ±${fmt(pr.total.delayCI, 1)} s · ${hourLabel(data.hour ?? 8)}</p>
+    </details>`;
+
+  const bearings = data.bearings || {};
+  const ids = [...new Set([...ex.perApproach.map((a) => a.id), ...pr.perApproach.map((a) => a.id)])];
+  const rows = ids.map((id) => {
+    const a = ex.perApproach.find((x) => x.id === id), b = pr.perApproach.find((x) => x.id === id), r = a || b;
+    return { id, dir: r.dir, name: r.name, demand: r.demand, ex: a, pr: b, brg: bearings[id] ?? DIR_BEARING[r.dir] ?? 0 };
+  });
+  const rerender = () => { drawRadial(rows, data); drawCharts(ex, pr, data.hourly, rows); };
+  el.querySelectorAll('#metricChips button').forEach((b) => b.addEventListener('click', () => { ui.metric = b.dataset.m; el.querySelectorAll('#metricChips button').forEach((x) => x.classList.toggle('on', x === b)); rerender(); }));
+  el.querySelectorAll('#radialSide button').forEach((b) => b.addEventListener('click', () => { ui.side = b.dataset.s; el.querySelectorAll('#radialSide button').forEach((x) => x.classList.toggle('on', x === b)); drawRadial(rows, data); }));
+  el.querySelectorAll('.kpi').forEach((b) => b.addEventListener('click', () => {
+    const map = { delay: 'delay', queue95: 'queue95', stops: 'stopsPerVeh', tt: 'tt' }[b.dataset.kpi];
+    if (map) { el.querySelector(`#metricChips [data-m="${map}"]`).click(); el.querySelector('.viz').scrollIntoView({ behavior: 'smooth', block: 'start' }); }
+  }));
+  rerender();
+  return v;
+}
+
+function detailTable(data) {
+  const { ex, pr, exType, prType, analytic } = data;
+  const rows = ex.perApproach.map((a) => {
+    const b = pr.perApproach.find((x) => x.id === a.id) || {};
+    const vcA = analytic.ex[a.id], vcB = analytic.pr[a.id];
+    return `<tr><td><b>${a.dir}</b></td><td>${fmt(a.demand)}</td><td>${fmt(a.delay, 0)} ${losTag(los(a.delay, exType, vcA))}</td><td class="pr">${b.delay != null ? `${fmt(b.delay, 0)} ${losTag(los(b.delay, prType, vcB))}` : '–'}</td><td>${fmt(a.queue95)} / ${fmt(b.queue95)}</td><td>${fmt(vcA, 2)} / ${fmt(vcB, 2)}</td></tr>`;
+  }).join('') + pr.perApproach.filter((b) => !ex.perApproach.some((a) => a.id === b.id)).map((b) => `<tr><td><b>${b.dir}</b>*</td><td>${fmt(b.demand)}</td><td>–</td><td class="pr">${fmt(b.delay, 0)} ${losTag(los(b.delay, prType, analytic.pr[b.id]))}</td><td>– / ${fmt(b.queue95)}</td><td>– / ${fmt(analytic.pr[b.id], 2)}</td></tr>`).join('');
+  return `<div class="table-wrap"><table class="tbl"><thead><tr><th></th><th>voz/h</th><th>Sada s</th><th>Predlog s</th><th>Red m</th><th>v/c</th></tr></thead><tbody>${rows}</tbody></table></div>
+    <div class="table-wrap"><table class="tbl kpi-table"><tbody>${KPIS.map((k) => `<tr><td>${k.label} <small>${k.unit}</small></td><td>${fmt(ex.total[k.key], k.d)}</td><td class="pr">${fmt(pr.total[k.key], k.d)}</td></tr>`).join('')}</tbody></table></div>`;
+}
+
+// radijalni prikaz raskrsnice: krak u pravcu ulice, širina = protok, boja = nivo usluge
+function drawRadial(rows, data) {
+  const svg = document.getElementById('radial'); if (!svg) return;
+  const side = ui.side, type = side === 'ex' ? data.exType : data.prType, M = METRICS.find((m) => m.key === ui.metric);
+  const maxDem = Math.max(1, ...rows.map((r) => r.demand));
+  const vals = rows.map((r) => r[side]?.[M.key]).filter((x) => x != null);
+  const maxV = Math.max(1e-9, ...rows.flatMap((r) => [r.ex?.[M.key] ?? 0, r.pr?.[M.key] ?? 0]));
+  let html = `<circle r="16" class="node"/>`;
+  for (const r of rows) {
+    const d = r[side];
+    const th = (r.brg - 90) * Math.PI / 180, ux = Math.cos(th), uy = Math.sin(th);
+    const w = 6 + 16 * Math.sqrt(r.demand / maxDem);
+    const len = d ? 34 + 66 * Math.min(1, (d[M.key] || 0) / maxV) : 0;
+    const col = d ? (M.key === 'delay' ? LOS_COLOR[los(d.delay, type, data.analytic[side]?.[r.id])] : `color-mix(in srgb, var(--hi) ${30 + 70 * Math.min(1, (d[M.key] || 0) / maxV)}%, #2a6145)`) : 'transparent';
+    html += `<g class="spoke ${ui.hl === r.id ? 'hl' : ''}" data-id="${r.id}">
+      <line x1="${ux * 20}" y1="${uy * 20}" x2="${ux * 104}" y2="${uy * 104}" class="track" stroke-width="${w}"/>
+      ${d ? `<line x1="${ux * 20}" y1="${uy * 20}" x2="${ux * (20 + len * 0.84)}" y2="${uy * (20 + len * 0.84)}" stroke="${col}" stroke-width="${w}" stroke-linecap="butt"/>` : ''}
+      <text x="${ux * 114}" y="${uy * 114 + 4}" text-anchor="middle">${r.dir}</text></g>`;
+  }
+  svg.innerHTML = html;
+  const tip = document.getElementById('radialTip');
+  const show = (id) => {
+    const r = rows.find((x) => x.id === id); ui.hl = id;
+    svg.querySelectorAll('.spoke').forEach((g) => g.classList.toggle('hl', g.dataset.id === id));
+    if (!r) { tip.innerHTML = ''; return; }
+    const f = (o) => (o ? fmt(o[M.key], M.d) : '–');
+    tip.innerHTML = `<b>${r.dir}</b> ${esc(r.name || '')} · ${fmt(r.demand)} voz/h<br><span class="dot ex"></span>${f(r.ex)} → <span class="dot pr"></span><b>${f(r.pr)}</b> ${M.unit}`;
+    const ch = charts.find((c) => c.canvas.id === 'chDelay');
+    if (ch) { const i = rows.findIndex((x) => x.id === id); ch.setActiveElements([0, 1].map((k) => ({ datasetIndex: k, index: i }))); ch.tooltip.setActiveElements([0, 1].map((k) => ({ datasetIndex: k, index: i })), { x: 0, y: 0 }); ch.update(); }
+  };
+  svg.querySelectorAll('.spoke').forEach((g) => { g.addEventListener('mouseenter', () => show(g.dataset.id)); g.addEventListener('click', () => show(g.dataset.id)); });
+  show(ui.hl && rows.some((r) => r.id === ui.hl) ? ui.hl : rows.reduce((m, r) => ((r.pr?.[M.key] ?? 0) > (m.pr?.[M.key] ?? 0) ? r : m), rows[0])?.id);
+}
+const esc = (s) => String(s ?? '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
