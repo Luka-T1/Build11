@@ -228,3 +228,66 @@ function drawRadial(rows, data) {
   show(ui.hl && rows.some((r) => r.id === ui.hl) ? ui.hl : rows.reduce((m, r) => ((r.pr?.[M.key] ?? 0) > (m.pr?.[M.key] ?? 0) ? r : m), rows[0])?.id);
 }
 const esc = (s) => String(s ?? '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+
+let charts = [];
+function cssVar(n) { return getComputedStyle(document.documentElement).getPropertyValue(n).trim(); }
+function drawCharts(ex, pr, hourly, rows) {
+  charts.forEach((c) => c.destroy()); charts = [];
+  if (!window.Chart) return;
+  const cEx = '#b8d3c3', cPr = cssVar('--hi') || '#f28c28', grid = 'rgba(255,255,255,.08)', ink = cssVar('--muted') || '#b8d3c3';
+  Chart.defaults.font.family = getComputedStyle(document.body).fontFamily;
+  Chart.defaults.color = ink;
+  const M = METRICS.find((m) => m.key === ui.metric);
+  const base = (y) => ({
+    responsive: true, maintainAspectRatio: false, animation: { duration: 500 },
+    interaction: { mode: 'index', intersect: false },
+    plugins: { legend: { position: 'bottom', labels: { boxWidth: 10, boxHeight: 10 } }, tooltip: { backgroundColor: '#0b2a1c', borderColor: cPr, borderWidth: 1, padding: 10, callbacks: { label: (c) => ` ${c.dataset.label}: ${fmt(c.parsed.y, 1)} ${y}` } } },
+    scales: { x: { grid: { color: grid } }, y: { beginAtZero: true, grid: { color: grid }, title: { display: true, text: y } } },
+  });
+  const mk = (id, cfg) => { const el = document.getElementById(id); if (el) charts.push(new Chart(el, cfg)); };
+  const ds = (label, data, c, extra = {}) => ({ label, data, backgroundColor: c, borderColor: c, borderRadius: 3, borderWidth: 2, ...extra });
+  mk('chDelay', { type: 'bar', data: { labels: rows.map((r) => r.dir), datasets: [ds('Postojeće', rows.map((r) => r.ex?.[M.key] ?? null), cEx), ds('Predlog', rows.map((r) => r.pr?.[M.key] ?? null), cPr)] }, options: { ...base(M.unit), onHover: (e, el) => { if (el[0]) { const r = rows[el[0].index]; if (r && ui.hl !== r.id) { ui.hl = r.id; document.querySelectorAll('#radial .spoke').forEach((g) => g.classList.toggle('hl', g.dataset.id === r.id)); } } } } });
+  const o = base('vozila'); o.scales.x.title = { display: true, text: 'minut' };
+  const n = Math.max(ex.timeline.length, pr.timeline.length);
+  mk('chQueue', { type: 'line', data: { labels: Array.from({ length: n }, (_, i) => i + 1), datasets: [
+    ds('Postojeće', ex.timeline.map((t) => t.queue), cEx, { fill: true, backgroundColor: 'rgba(184,211,195,.15)', tension: 0.3, pointRadius: 0, pointHoverRadius: 4 }),
+    ds('Predlog', pr.timeline.map((t) => t.queue), cPr, { fill: true, backgroundColor: 'rgba(242,140,40,.18)', tension: 0.3, pointRadius: 0, pointHoverRadius: 4 }),
+  ] }, options: o });
+  const mv = ['L', 'T', 'R'], mvLab = ['levo', 'pravo', 'desno'];
+  mk('chMove', { type: 'bar', data: { labels: mvLab, datasets: [ds('Postojeće', mv.map((m) => ex.byMove?.[m] ?? null), cEx), ds('Predlog', mv.map((m) => pr.byMove?.[m] ?? null), cPr)] }, options: { ...base('s/voz'), indexAxis: 'y', scales: { y: { grid: { color: grid } }, x: { beginAtZero: true, grid: { color: grid }, title: { display: true, text: 's/voz' } } } } });
+  const pids = [...new Set([...(ex.peds || []), ...(pr.peds || [])].map((p) => p.id))];
+  const pf = (arr, id) => (arr || []).find((p) => p.id === id);
+  mk('chPeds', { type: 'bar', data: { labels: pids.map((id) => (pf(ex.peds, id) || pf(pr.peds, id)).dir), datasets: [ds('Postojeće', pids.map((id) => pf(ex.peds, id)?.delay ?? null), cEx), ds('Predlog', pids.map((id) => pf(pr.peds, id)?.delay ?? null), cPr)] }, options: base('s/peš') });
+  if (hourly?.length > 1) {
+    mk('chHours', { type: 'line', data: { labels: hourly.map((h) => `${h.h}h`), datasets: [
+      ds('Postojeće', hourly.map((h) => h.ex.total.delay), cEx, { pointRadius: 3, tension: 0.3 }),
+      ds('Predlog', hourly.map((h) => h.pr.total.delay), cPr, { pointRadius: 3, tension: 0.3 }),
+    ] }, options: base('s/voz') });
+  }
+}
+
+export function toCSV(data) {
+  const { ex, pr } = data;
+  const L = [['Pokazatelj', 'Jedinica', 'Postojeće', 'Predlog', 'Promena %']];
+  for (const k of KPIS) L.push([k.label, k.unit, ex.total[k.key]?.toFixed(2), pr.total[k.key]?.toFixed(2), pct(ex.total[k.key], pr.total[k.key])?.toFixed(1)]);
+  L.push([]);
+  L.push(['Krak', 'Smer', 'Zahtev voz/h', 'Kašnjenje postojeće', 'Kašnjenje predlog', 'Red95 postojeće m', 'Red95 predlog m']);
+  const ids = [...new Set([...ex.perApproach.map((a) => a.id), ...pr.perApproach.map((a) => a.id)])];
+  for (const id of ids) {
+    const a = ex.perApproach.find((x) => x.id === id) || {}, b = pr.perApproach.find((x) => x.id === id) || {};
+    L.push([a.name || b.name, a.dir || b.dir, a.demand ?? b.demand, a.delay?.toFixed(1), b.delay?.toFixed(1), a.queue95?.toFixed(0), b.queue95?.toFixed(0)]);
+  }
+  if ((pr.peds || []).length || (ex.peds || []).length) {
+    L.push([]); L.push(['Pešački prelaz', 'Smer', 'Pešaka/h', 'Čekanje postojeće s', 'Čekanje predlog s']);
+    const ids2 = [...new Set([...(ex.peds || []), ...(pr.peds || [])].map((p) => p.id))];
+    for (const id of ids2) {
+      const a = (ex.peds || []).find((p) => p.id === id), b = (pr.peds || []).find((p) => p.id === id), r = a || b;
+      L.push([r.name, r.dir, r.peds, a?.delay.toFixed(1), b?.delay.toFixed(1)]);
+    }
+  }
+  if (data.hourly?.length > 1) {
+    L.push([]); L.push(['Sat', 'Zahtev voz/h', 'Kašnjenje postojeće', 'Kašnjenje predlog']);
+    for (const h of data.hourly) L.push([hourLabel(h.h), h.pr.total.demand, h.ex.total.delay.toFixed(1), h.pr.total.delay.toFixed(1)]);
+  }
+  return L.map((r) => r.map((c) => `"${c ?? ''}"`).join(';')).join('\n');
+}
