@@ -70,3 +70,73 @@
 
   <main class="layout">
     <div id="map"></div>
+
+    <div class="map-tools">
+      <button id="btnLasso" class="tool primary" title="Zaokružite raskrsnicu prstom ili mišem"><svg><use href="#i-lasso"/></svg><span>Zaokruži</span></button>
+      <button id="btnLocate" class="tool" title="Moja lokacija" aria-label="Moja lokacija"><svg><use href="#i-locate"/></svg></button>
+      <div class="view-toggle" id="viewToggle" hidden role="group" aria-label="Prikaz na mapi">
+        <button data-view="existing" class="active">Postojeće</button>
+        <button data-view="proposal">Predlog</button>
+      </div>
+    </div>
+    <div class="palette" id="palette" role="toolbar" aria-label="Komponente" hidden>
+      <div class="pal-group">
+        <button data-tool="select" class="on" aria-pressed="true"><svg><use href="#i-pointer"/></svg><span>Izaberi</span></button>
+        <button data-tool="erase" aria-pressed="false"><svg><use href="#i-eraser"/></svg><span>Gumica</span></button>
+      </div>
+      <div class="pal-group">
+        <button data-tool="road" aria-pressed="false"><svg><use href="#i-road"/></svg><span>Ulica</span></button>
+        <button data-tool="laneAdd" aria-pressed="false"><svg><use href="#i-lane-add"/></svg><span>Traka +</span></button>
+        <button data-tool="laneRemove" aria-pressed="false"><svg><use href="#i-lane-remove"/></svg><span>Traka −</span></button>
+        <button data-tool="bayL" aria-pressed="false"><svg><use href="#i-bay-left"/></svg><span>Levo skretanje</span></button>
+        <button data-tool="bayR" aria-pressed="false"><svg><use href="#i-bay-right"/></svg><span>Desno skretanje</span></button>
+        <button data-tool="arrows" aria-pressed="false"><svg><use href="#i-arrows"/></svg><span>Strelice</span></button>
+        <button data-tool="speed" aria-pressed="false"><svg><use href="#i-speed"/></svg><span>Brzina</span></button>
+      </div>
+      <div class="pal-group">
+        <button data-tool="roundabout" aria-pressed="false"><svg><use href="#i-round1"/></svg><span>Kružni tok</span></button>
+        <button data-tool="signal" aria-pressed="false"><svg><use href="#i-signal"/></svg><span>Semafor</span></button>
+        <button data-tool="rightArrow" aria-pressed="false"><svg><use href="#i-arrow-right"/></svg><span>Zelena strelica</span></button>
+        <button data-tool="crosswalk" aria-pressed="false"><svg><use href="#i-walk"/></svg><span>Prelaz</span></button>
+      </div>
+      <div class="pal-group">
+        <button data-menu="signs" aria-pressed="false" aria-haspopup="true"><span class="sign-ico" id="signIco"></span><span>Znakovi</span></button>
+        <button data-menu="solutions" aria-pressed="false" aria-haspopup="true"><svg><use href="#i-grid"/></svg><span>Rešenja</span></button>
+      </div>
+    </div>
+    <div class="pop" id="popSigns" hidden role="dialog" aria-label="Znakovi">
+      <div class="pop-tabs" id="signTabs"></div>
+      <div class="sign-grid" id="signGrid"></div>
+      <div class="pop-name" id="signName"></div>
+    </div>
+    <div class="pop" id="popSolutions" hidden role="dialog" aria-label="Rešenja">
+      <div class="sol-grid" id="typeList"></div>
+    </div>
+    <div class="tool-hint" id="toolHint" hidden><span></span><button class="btn sm danger" id="btnEraseAll" hidden>Obriši sve</button></div>
+    <div id="lassoHint" class="lasso-hint" hidden></div>
+    <div id="animBar" class="anim-bar" hidden>
+      <button id="animPlay" class="icon-btn sm" aria-label="Pauza"><svg><use href="#i-pause"/></svg></button>
+      <select id="animSpeed" aria-label="Brzina animacije"><option value="1">×1</option><option value="4" selected>×4</option><option value="10">×10</option><option value="30">×30</option></select>
+      <span id="animClock" class="num">00:00</span>
+      <span id="animStats" class="muted"></span>
+      <button id="animClose" class="icon-btn sm" title="Zatvori animaciju" aria-label="Zatvori animaciju"><svg><use href="#i-close"/></svg></button>
+    </div>
+    <div class="speed-legend" id="speedLegend" hidden><span>Brzina</span><i class="bar"></i><span>stoji → slobodno</span><i class="q"></i><span>red</span><i class="ped"></i><span>pešak</span></div>
+
+    <aside id="panel" class="panel">
+      <button class="panel-handle" id="panelHandle" aria-label="Proširi ili skupi panel"></button>
+      <nav class="steps" aria-label="Koraci">
+        <button data-step="1" class="active"><i>1</i>Lokacija</button>
+        <button data-step="2" disabled><i>2</i>Podaci</button>
+        <button data-step="3" disabled><i>3</i>Rešenje</button>
+        <button data-step="4" disabled><i>4</i>Rezultati</button>
+      </nav>
+
+      <!-- 1 LOKACIJA -->
+      <section class="step" data-step="1">
+        <h2>Lokacija</h2>
+        <button class="btn primary block" id="btnLasso2"><svg><use href="#i-lasso"/></svg>Zaokruži raskrsnicu</button>
+        <button class="btn block" id="btnDemo">Primer</button>
+        <button class="btn ghost block" id="btnTutorial"><svg><use href="#i-play"/></svg>Video uputstvo</button>
+        <p id="status1" class="status" role="status"></p>
+      </section>
