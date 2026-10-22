@@ -163,3 +163,158 @@ export class Simulation {
       a.volEff = a.volume * kp;
       a.routes = kp > 0 ? keep.map((r) => ({ ...r, prob: r.prob / kp })) : [];
     }
+
+    this.paths = {};
+    for (const a of aps) for (const r of a.routes) for (const k of a.allowed[r.move]) this.buildPath(a, k, r);
+
+    // geometrijski konflikti između pokreta (za raskrsnice bez kružnog toka)
+    this.conflicts = {};
+    this.confS = {}; // rastojanje [m] duž putanje do tačke konflikta sa drugim pokretom
+    const keys = Object.keys(this.moves);
+    for (const k1 of keys) this.conflicts[k1] = new Set();
+    if (!this.isRoundabout) {
+      const rep = {};
+      for (const k of keys) {
+        const m = this.moves[k];
+        const a = aps[m.from];
+        const al = a.allowed[m.move], lane = m.move === 'L' ? Math.max(...al) : m.move === 'R' ? Math.min(...al) : al[0];
+        rep[k] = this.paths[`${m.from}-${lane}-${m.to}`].path;
+      }
+      for (let i = 0; i < keys.length; i++) {
+        for (let j = i + 1; j < keys.length; j++) {
+          const m1 = this.moves[keys[i]], m2 = this.moves[keys[j]];
+          if (m1.from === m2.from) continue;
+          // tačka konflikta: presek putanja ili ulivanje u isti izlaz (kraj putanje)
+          let x = polylinesCross(rep[keys[i]], rep[keys[j]]);
+          if (!x && m1.to === m2.to) x = [polylineLength(rep[keys[i]]), polylineLength(rep[keys[j]])];
+          if (x) {
+            this.conflicts[keys[i]].add(keys[j]); this.conflicts[keys[j]].add(keys[i]);
+            (this.confS[keys[i]] ||= {})[keys[j]] = x[0];
+            (this.confS[keys[j]] ||= {})[keys[i]] = x[1];
+          }
+        }
+      }
+    }
+
+    // poisson dolasci
+    this.nextArrival = aps.map((a) => this.expSample(a.volEff));
+    this.pending = aps.map(() => []);
+  }
+
+  buildPath(a, k, r) {
+    const lane = a.lanes[k];
+    const b = this.aps[r.dest];
+    const nOut = b.outLanes.length;
+    let j;
+    if (r.move === 'R') j = nOut - 1;
+    else if (r.move === 'L') j = 0;
+    else j = Math.max(0, nOut - 1 - Math.min(k, nOut - 1));
+    const out = b.outLanes[j];
+    const P0 = lane.path[lane.path.length - 1];
+    const e0 = pointAt(lane.path, lane.len);
+    const P2 = out.path[0];
+    const e2 = pointAt(out.path, 0);
+    let path, info = {};
+    if (this.isRoundabout) {
+      const ringLane = Math.min(this.ringLanes - 1, r.move === 'R' ? 0 : Math.min(k, this.ringLanes - 1));
+      const Rc = this.R - (ringLane + 0.5) * LANE_W - (this.ringLanes - 1 - ringLane) * 0;
+      const thIn = Math.atan2(P0[1], P0[0]) + 0.28;
+      let thOut = Math.atan2(P2[1], P2[0]) - 0.28;
+      let span = mod2pi(thOut - thIn);
+      if (span < 0.3) span += TWO_PI;
+      const ringPt = (th, r0 = Rc) => [Math.cos(th) * r0, Math.sin(th) * r0];
+      const entry = bezierPolyline(P0, ringPt(thIn - 0.18, Rc + 2.2), ringPt(thIn), 6);
+      const arc = [];
+      const steps = Math.max(3, Math.ceil(span / 0.12));
+      for (let i = 1; i <= steps; i++) arc.push(ringPt(thIn + span * i / steps));
+      const exit = bezierPolyline(ringPt(thIn + span), ringPt(thIn + span + 0.18, Rc + 2.2), P2, 6).slice(1);
+      path = [...entry, ...arc, ...exit];
+      const sArcStart = polylineLength(entry);
+      const sArcEnd = sArcStart + Rc * span;
+      info = { thIn: mod2pi(thIn), span, Rc, sArcStart, sArcEnd };
+    } else {
+      let c = lineIntersect(P0, e0[2], P2, e2[2]);
+      if (!c || dist(c, P0) > 2.5 * dist(P0, P2) || dist(c, P2) > 2.5 * dist(P0, P2)) c = [(P0[0] + P2[0]) / 2, (P0[1] + P2[1]) / 2];
+      path = bezierPolyline(P0, c, P2, 14);
+    }
+    const len = polylineLength(path);
+    const vRing = this.isRoundabout ? Math.min(9.5, 1.9 * Math.sqrt(info.Rc)) : 0;
+    const vT = this.isRoundabout ? vRing : r.move === 'L' ? 7.5 : r.move === 'R' ? 5.5 : Math.min(a.v0, b.v0, 16.7);
+    const rec = { path, len, vT, out, outJ: j, info, key: r.key, move: r.move, dest: r.dest };
+    rec.ff = this.freeFlowTime(lane.len, a.v0, len, vT, out.len, b.v0);
+    this.paths[`${a.idx}-${k}-${r.dest}`] = rec;
+  }
+
+  // vreme putovanja bez ometanja (sa realnim usporenjem i ubrzanjem)
+  freeFlowTime(L1, v1, L2, vT, L3, v3) {
+    const dt = 0.1;
+    let s = 0, v = v1, t = 0;
+    const total = L1 + L2 + L3;
+    while (s < total && t < 600) {
+      let target;
+      if (s < L1) target = Math.min(v1, Math.sqrt(vT * vT + 2 * 1.5 * (L1 - s)));
+      else if (s < L1 + L2) target = vT;
+      else target = v3;
+      v = v < target ? Math.min(target, v + CAR.a * dt) : Math.max(target, v - 3 * dt);
+      s += v * dt; t += dt;
+    }
+    return t;
+  }
+
+  expSample(volPerHour) {
+    if (volPerHour <= 0) return Infinity;
+    return this.t - Math.log(1 - this.rand()) * 3600 / volPerHour;
+  }
+
+  // ---------------------------------------------------------------- statistika
+  initStats() {
+    this.stats = {
+      ap: this.aps.map(() => ({ exits: 0, n: 0, delay: 0, tt: 0, stops: 0, fuel: 0, co2: 0, arrivals: 0, qSamples: [], qMaxM: 0, qMaxV: 0 })),
+      done: [],
+      timeline: [],
+      exitedInPeriod: 0,
+    };
+    this.minuteAcc = { q: 0, n: 0, served: 0, delay: 0, dn: 0 };
+  }
+
+  // ---------------------------------------------------------------- korak simulacije
+  step() {
+    const dt = this.opts.dt;
+    this.t += dt;
+    const t = this.t;
+    const measuring = t > this.opts.warmup;
+
+    // 1) generisanje vozila
+    for (const a of this.aps) {
+      if (a.lanesIn === 0) continue;
+      while (this.nextArrival[a.idx] <= t) {
+        const at = this.nextArrival[a.idx];
+        const truck = this.rand() < (a.heavy ?? 0.05);
+        let u = this.rand(), route = a.routes[a.routes.length - 1];
+        for (const r of a.routes) { if (u < r.prob) { route = r; break; } u -= r.prob; }
+        if (route) this.pending[a.idx].push({ at, truck, route });
+        if (at > this.opts.warmup) this.stats.ap[a.idx].arrivals++;
+        this.nextArrival[a.idx] = at - Math.log(1 - this.rand()) * 3600 / a.volEff;
+      }
+      const pend = this.pending[a.idx];
+      while (pend.length) {
+        const p = pend[0];
+        const lanes = a.allowed[p.route.move];
+        let best = null, bestScore = Infinity;
+        for (const k of lanes) {
+          const ln = a.lanes[k];
+          const src = ln.bay ? a.lanes[ln.feeder] : ln;
+          const last = src.vehicles[src.vehicles.length - 1];
+          const free = !last || last.s - last.len > IDM.s0 + 6;
+          if (!free) continue;
+          // vozači izbegavaju traku u kojoj čeka vozilo koje skreće (npr. levo uz propuštanje)
+          let blocked = 0;
+          if (lanes.length > 1) for (const u of ln.vehicles) if (u.move !== p.route.move && u.v < 2) { blocked = 4; break; }
+          const score = ln.vehicles.length + (ln.bay ? src.vehicles.length * 0.5 : 0) + blocked + this.rand() * 0.5;
+          if (score < bestScore) { bestScore = score; best = k; }
+        }
+        if (best === null) break;
+        pend.shift();
+        this.spawn(a, best, p);
+      }
+    }
