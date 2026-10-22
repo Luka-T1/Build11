@@ -55,3 +55,61 @@ cd raskrsnica-app
 python -m http.server 8080
 ```
 Zatim otvorite **http://localhost:8080**
+
+**Opcija B – Node.js:**
+```bash
+cd raskrsnica-app
+npm start
+```
+
+Bez interneta radi dugme **Probaj na primeru** (simulacija, animacija, izveštaj). Za pravu mapu, OSM podatke i TomTom potreban je internet.
+
+## 📱 Android
+
+**PWA (preporučeno, bez instalacije alata):**
+1. Postavite folder na bilo koji HTTPS hosting (npr. GitHub Pages, Netlify, Cloudflare Pages – samo prevucite folder).
+2. Otvorite adresu u Chrome-u na telefonu → meni ⋮ → **„Dodaj na početni ekran“ / „Instaliraj aplikaciju“**.
+3. Aplikacija se otvara preko celog ekrana kao obična aplikacija; panel je donji „list“ koji se povlači.
+
+**Prava .apk aplikacija (opciono):** isti kod se pakuje alatom [Capacitor](https://capacitorjs.com):
+```bash
+npm i @capacitor/core @capacitor/cli @capacitor/android
+npx cap init "Raskrsnica Lab" rs.raskrsnica.lab --web-dir .
+npx cap add android
+npx cap open android   # u Android Studiju: Build → Build APK
+```
+
+## 🔑 API ključevi – gde se upisuju
+
+| Servis | Za šta | Ključ | Gde |
+|---|---|---|---|
+| **TomTom Traffic** | stvarne brzine / zagušenje po prilazu | potreban (besplatno 2.500 zahteva/dan) | `js/config.js` → `TOMTOM_API_KEY` **ili** u aplikaciji ⚙️ Podešavanja |
+| OpenStreetMap Overpass | geometrija ulica, trake, semafori | nije potreban | `js/config.js` → `overpassUrls` |
+| Nominatim | pretraga adresa | nije potreban | `js/config.js` → `geocodeUrl` |
+| OSM / Esri pločice | mapa i satelitski snimak | nije potreban | `js/app.js` |
+
+TomTom ključ: registracija na https://developer.tomtom.com/user/register → Dashboard → **Keys** → kopirajte ključ.
+
+> **Zašto ne Google Maps?** Google-ovi uslovi korišćenja zabranjuju „scraping“ mapa i ne postoji javni API koji vraća saobraćaj po deonici. TomTom (i HERE) to legalno nude. Ako vam je potrebna Google podloga, može se dodati preko zvaničnog Maps JavaScript API-ja sa ključem.
+
+## 🧠 Kako radi simulacija (ukratko, za projektante)
+
+- **Mikroskopski model**, korak 0,5 s. Svako vozilo je poseban agent.
+- **Dolasci**: Poissonov proces iz protoka po prilazu, sa udelom teških vozila; raspodela na levo/pravo/desno po unetim procentima.
+- **Vožnja na prilazu**: *Intelligent Driver Model* (IDM) – realno ubrzanje, kočenje, rastojanje sleđenja; zasićeni tok se dobija sam od sebe (~1.800 voz/h/traci).
+- **Ulazak u raskrsnicu** odlučuje **kontroler raskrsnice** (`js/controllers.js`) – zajednički šablon `IntersectionController` sa implementacijama:
+  - `SignalController` – fiksni plan (Webster: C₀ = (1,5L+5)/(1−Y)) ili adaptivni (detektori 30 m ispred linije, min/max zeleno, preskakanje faza), dozvoljeno levo sa prihvatanjem praznina, „sneakers“ na kraju faze;
+  - `PriorityController` – STOP/ustupi prvenstvo, hijerarhija pokreta i kritični intervali po HCM 7 (levo s glavnog 4,1 s; sporedni desno 6,2 s, pravo 6,5 s, levo 7,1 s);
+  - `AllWayStopController` – ko prvi stane, prvi prolazi;
+  - `RoundaboutController` – prihvatanje praznina u kružnom toku (1 traka: tc 5,0 s / tf 2,6 s; 2 trake: 4,4 / 2,55 s – kalibrisano na HCM 7 formule kapaciteta).
+  
+  Novi tip upravljanja dodaje se novom klasom i registracijom u `CONTROLLER_TYPES`.
+- **Konflikti** između pokreta se računaju geometrijski (presek putanja kroz raskrsnicu i ulivanje u isti izlaz) – radi za 3, 4, 5+ krakova i kose uglove.
+- **Pokazatelji**: kontrolno kašnjenje = stvarno vreme − vreme slobodne vožnje (sa realnim usporenjem za skretanje); vozila koja na kraju još čekaju ulaze u prosek (nema „ulepšavanja“ zagušenih rešenja). LOS po HCM (semafor: 10/20/35/55/80 s; ostalo: 10/15/25/35/50 s). Gorivo/CO₂ iz modela zavisnog od brzine i ubrzanja (prazan hod, otpor kretanja, ubrzanje).
+- **Zagrevanje** 10 min, pa merenje 15/30/60 min; više **ponavljanja** sa različitim slučajnim brojevima i interval poverenja.
+- **v/c (HCM)** u tabeli je nezavisna analitička provera (Webster/Siegloch/HCM formule kapaciteta).
+
+- **Pešaci**: brzina 1,2 m/s; vozilo staje samo ako je pešak u njegovoj traci (ili ulazi u nju). Na semaforu pešak ima zeleno u fazi u kojoj vozila ne seku prelaz; najkraće zeleno = 5 s + dužina prelaza / 1,2 m/s. LOS pešaka po HCM 7.
+- **Levo uz propuštanje** na semaforu: pri proračunu ciklusa levi skretači se preračunavaju u ekvivalentna vozila (E_L po HCM, iz protoka suprotnog toka); desno E_R = 1,18.
+
+### Izvori podataka i tačnost – važno
