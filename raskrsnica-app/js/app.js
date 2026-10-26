@@ -845,3 +845,154 @@ function renderNode() {
   on('#btnClearNode', 'click', eraseNode);
   if (state.prControl === 'signal') renderPhaseTable();
 }
+
+function renderPhaseTable() {
+  const p = state.prParams;
+  const box = $('#phaseTable'); if (!box) return;
+  let ctrl;
+  try { ctrl = new Simulation(curScene(), prDesign(), {}).controller; } catch { box.innerHTML = ''; return; }
+  box.innerHTML = `<table class="tbl phase-table"><tbody>${ctrl.phases.map((ph, i) => `<tr><td>${i + 1}. ${esc(ph.name)}${ph.pedMin ? `<small>pešaci: najmanje ${ph.pedMin} s</small>` : ''}</td><td><input type="number" min="5" max="120" data-i="${i}" value="${p.greens ? ph.green : ''}" placeholder="${ph.green}"></td></tr>`).join('')}
+    <tr><td>Ciklus (sa žutim i sve-crvenim)</td><td class="num"><b>${ctrl.cycle} s</b></td></tr></tbody></table>
+    ${p.greens ? '<button class="btn ghost" id="resetGreens">Vrati proračun po Websteru</button>' : ''}`;
+  box.querySelectorAll('input').forEach((inp) => inp.addEventListener('change', () => {
+    const g = ctrl.phases.map((ph, i) => (p.greens ? p.greens[i] : ph.green) ?? ph.green);
+    const v = +inp.value;
+    g[+inp.dataset.i] = v >= 5 ? v : ctrl.phases[+inp.dataset.i].green;
+    p.greens = g;
+    invalidate(); renderPhaseTable(); setView('proposal'); renderAdvice();
+  }));
+  const r = $('#resetGreens'); if (r) r.addEventListener('click', () => { delete p.greens; invalidate(); renderPhaseTable(); setView('proposal'); });
+}
+
+function drawCircleDone(pts) {
+  const xy = pts.map((p) => state.proj.toXY(p.lat, p.lng));
+  const c = xy.length >= 6 ? fitCircle(xy) : null;
+  const maxIn = Math.max(1, ...activeLegs().map((a) => a.lanesIn || 0));
+  const r = c && c.r > 7 ? c.r : maxIn >= 2 ? 24 : 16;
+  state.prParams.radius = Math.round(Math.max(10, Math.min(40, r)));
+  state.prParams.ringLanes = state.prParams.radius >= 22 && maxIn >= 2 ? 2 : 1;
+  setControl('roundabout');
+}
+
+// --- ulice u predlogu: trake, strelice, znak, prelaz, dopunska strelica
+function defaultTurns(n) {
+  const t = [];
+  for (let k = 0; k < n; k++) {
+    if (n === 1) { t.push(['L', 'T', 'R']); continue; }
+    const s = [];
+    if (k === n - 1) s.push('L');
+    if (n === 2 || k < n - 1) s.push('T');
+    if (k === 0) s.push('R');
+    t.push(s);
+  }
+  return t;
+}
+function legView(a) {
+  const e = a.isNew ? {} : (state.edits[a.id] || {});
+  const lanesIn = e.lanesIn ?? a.lanesIn;
+  const turns = e.turns || (lanesIn === a.lanesIn && a.turns) || defaultTurns(lanesIn);
+  return {
+    lanesIn, lanesOut: e.lanesOut ?? a.lanesOut, speed: e.speed ?? a.speed, removed: !!e.removed,
+    turns: turns.map((t) => (Array.isArray(t) ? t : [...t])),
+    crosswalk: e.crosswalk ?? a.crosswalk ?? null, rightArrow: e.rightArrow ?? !!a.rightArrow,
+    bays: Array.from({ length: lanesIn }, (_, k) => +((e.bays !== undefined ? e.bays : lanesIn === a.lanesIn ? a.bays : null)?.[k] || 0)),
+  };
+}
+function setEdit(a, patch) {
+  if (a.isNew) Object.assign(a, patch);
+  else {
+    const e = { ...(state.edits[a.id] || {}), ...patch };
+    for (const k of Object.keys(e)) if (e[k] === undefined) delete e[k];
+    if (Object.keys(e).length) state.edits[a.id] = e; else delete state.edits[a.id];
+  }
+  changedDesign();
+}
+
+function renderLegs() {
+  const legs = [...state.scene.approaches.map((src) => ({ ...curScene().approaches.find((x) => x.id === src.id), ...(state.edits[src.id]?.bearing != null ? { bearing: state.edits[src.id].bearing } : {}) })), ...state.newLegs];
+  const signal = state.prControl === 'signal', signs = state.prControl === 'none';
+  const active = legs.filter((a) => !legView(a).removed), removed = legs.filter((a) => legView(a).removed);
+  $('#legEmpty').hidden = active.length > 0;
+  const row = (a) => {
+    const v = legView(a);
+    const changed = !a.isNew && state.edits[a.id] && !v.removed;
+    const sign = state.signs[a.id];
+    const lanesUI = v.turns.map((t, k) => ({ t, k })).reverse().map(({ t, k }, idx) => `
+      <div class="lane"><span class="num">${idx + 1}</span>
+        <span class="seg" data-k="${k}">${['L', 'T', 'R'].map((m) => `<button type="button" data-m="${m}" class="${t.includes(m) ? 'on' : ''}" aria-pressed="${t.includes(m)}">${MOVE_NAME[m]}</button>`).join('')}</span>
+        ${v.bays[k] ? `<label class="bay"><input type="number" min="15" max="250" step="5" data-bay="${k}" value="${v.bays[k]}"> m</label>` : ''}</div>`).join('');
+    const tags = [a.isNew ? 'nova' : changed ? 'izmenjena' : 'postojeća', signs && sign ? (sign === 'stop' ? 'STOP' : 'ustupi') : '', v.crosswalk?.on ? 'prelaz' : '', signal && v.rightArrow ? 'strelica desno' : ''].filter(Boolean).join(' · ');
+    return `<details class="row ${a.isNew ? 'isnew' : ''} ${state.sel === a.id ? 'sel' : ''}" data-id="${esc(a.id)}" ${state.sel === a.id ? 'open' : ''}>
+      <summary><span class="dir">${compass(a.bearing)}</span><span class="nm"><b>${esc(a.name) || 'Bez naziva'}</b><span>${tags}</span></span><span class="vol num">${v.lanesIn}<small>ul. traka</small></span><svg class="chev"><use href="#i-chevron"/></svg></summary>
+      <div class="row-body">
+        <div class="fields">
+          <label>Ulazne trake <span class="stepper" data-f="lanesIn"><button type="button" data-d="-1" aria-label="Manje">${icon('i-minus')}</button><span>${v.lanesIn}</span><button type="button" data-d="1" aria-label="Više">${icon('i-plus')}</button></span></label>
+          <label>Izlazne trake <span class="stepper" data-f="lanesOut"><button type="button" data-d="-1" aria-label="Manje">${icon('i-minus')}</button><span>${v.lanesOut}</span><button type="button" data-d="1" aria-label="Više">${icon('i-plus')}</button></span></label>
+          <label>Brzina, km/h <input type="number" min="10" max="130" data-f="speed" value="${v.speed}"></label>
+        </div>
+        ${v.lanesIn ? `<div class="sub">Trake</div><div class="lanes">${lanesUI}</div>` : ''}
+        ${a.isNew ? `<div class="fields"><label>Naziv <input type="text" data-f="name" value="${esc(a.name)}"></label><label>Protok, voz/h <input type="number" min="0" step="10" data-f="volume" value="${Math.round(a.volume * profile()[state.hour] / (profile()[baseHour()] || 1))}"></label>
+          <label>Levo / pravo / desno, % <span class="split"><input type="number" data-f="sL" value="${a.split.L}"><input type="number" data-f="sT" value="${a.split.T}"><input type="number" data-f="sR" value="${a.split.R}"></span></label></div>` : ''}
+        ${(signs && sign) || (state.legSigns[a.id] || []).length ? `<div class="leg-signs">${signs && sign ? `<button type="button" data-rmprio title="${esc(SIGN_BY_KEY[sign].name)}">${signSVG(sign)}<i>×</i></button>` : ''}${(state.legSigns[a.id] || []).map((k) => `<button type="button" data-rmsign="${k}" title="${esc(SIGN_BY_KEY[k]?.name)}">${signSVG(k)}<i>×</i></button>`).join('')}</div>` : ''}
+        <label class="check"><input type="checkbox" data-f="cw" ${v.crosswalk?.on ? 'checked' : ''}> Pešački prelaz</label>
+        ${v.crosswalk?.on ? `<div class="fields"><label>Pešaka na sat <input type="number" min="0" step="10" data-f="peds" value="${v.crosswalk.peds || 0}"></label></div>` : ''}
+        ${signal ? `<label class="check"><input type="checkbox" data-f="rightArrow" ${v.rightArrow ? 'checked' : ''}> Zelena strelica</label>` : ''}
+        <div class="btn-row" style="margin-top:8px">
+          <button type="button" class="btn ghost" data-act="erase">${icon('i-trash')}Obriši ulicu</button>
+          ${changed ? '<button type="button" class="btn ghost" data-act="reset">Vrati</button>' : ''}
+        </div>
+      </div></details>`;
+  };
+  $('#legList').innerHTML = active.filter((a) => a.id === state.sel).map(row).join('');
+  $('#removedLegs').hidden = !removed.length;
+  $('#removedLegs').innerHTML = removed.length ? `<span class="muted">Obrisane:</span> ${removed.map((a) => `<button type="button" class="chip" data-restore="${esc(a.id)}">↺ ${compass(a.bearing)}</button>`).join(' ')}` : '';
+  $$('#removedLegs [data-restore]').forEach((b) => b.addEventListener('click', () => { const e = { ...state.edits[b.dataset.restore] }; delete e.removed; if (Object.keys(e).length) state.edits[b.dataset.restore] = e; else delete state.edits[b.dataset.restore]; changedDesign(); }));
+
+  $$('#legList details').forEach((d) => {
+    const id = d.dataset.id;
+    const a = legById(id);
+    const v = legView(a);
+    d.querySelector('summary').addEventListener('click', (ev) => { ev.preventDefault(); select(null); });
+    d.querySelectorAll('.stepper').forEach((s) => s.querySelectorAll('button').forEach((b) => b.addEventListener('click', () => {
+      const f = s.dataset.f, n = Math.max(0, Math.min(4, v[f] + +b.dataset.d));
+      if (f === 'lanesIn' && n === 0 && activeLegs().filter((x) => x.lanesIn > 0).length <= 2) return toast('Nije moguće');
+      if (f === 'lanesOut' && n === 0 && v.lanesIn === 0) return toast('Nije moguće');
+      const patch = { [f]: n };
+      if (f === 'lanesIn') patch.turns = undefined;
+      if (f === 'lanesIn' && a.isNew) delete a.turns;
+      setEdit(a, patch);
+    })));
+    d.querySelectorAll('.seg[data-k]').forEach((s) => s.querySelectorAll('button').forEach((b) => b.addEventListener('click', () => {
+      const k = +s.dataset.k, m = b.dataset.m;
+      const turns = v.turns.map((t) => t.slice());
+      turns[k] = turns[k].includes(m) ? turns[k].filter((x) => x !== m) : [...turns[k], m].sort((x, y) => 'LTR'.indexOf(x) - 'LTR'.indexOf(y));
+      if (!turns[k].length) return toast('Nije moguće');
+      setEdit(a, { turns });
+    })));
+    d.querySelectorAll('[data-rmprio]').forEach((b) => b.addEventListener('click', () => { delete state.signs[id]; changedDesign(); }));
+    d.querySelectorAll('[data-rmsign]').forEach((b) => b.addEventListener('click', () => removeLegSign(id, b.dataset.rmsign)));
+    d.querySelectorAll('[data-sign] button').forEach((b) => b.addEventListener('click', () => {
+      if (b.dataset.s) state.signs[id] = b.dataset.s; else delete state.signs[id];
+      changedDesign();
+    }));
+    d.querySelectorAll('input[data-bay]').forEach((inp) => inp.addEventListener('change', () => {
+      const b = v.bays.slice(); b[+inp.dataset.bay] = Math.max(15, Math.min(250, +inp.value || 60));
+      setEdit(a, { bays: b, turns: v.turns, lanesIn: v.lanesIn });
+    }));
+    d.querySelectorAll('input[data-f]').forEach((inp) => inp.addEventListener('change', () => {
+      const f = inp.dataset.f, val = +inp.value;
+      if (f === 'speed') setEdit(a, { speed: Math.max(10, Math.min(130, val || 50)) });
+      else if (f === 'cw') setEdit(a, { crosswalk: inp.checked ? { on: true, peds: v.crosswalk?.peds || 100 } : { on: false, peds: v.crosswalk?.peds || 0 } });
+      else if (f === 'peds') setEdit(a, { crosswalk: { on: true, peds: Math.max(0, val) } });
+      else if (f === 'rightArrow') setEdit(a, { rightArrow: inp.checked });
+      else if (f === 'name') setEdit(a, { name: inp.value });
+      else if (f === 'volume') setEdit(a, { volume: Math.round(Math.max(0, val) * (profile()[baseHour()] / (profile()[state.hour] || 1))) });
+      else if (f[0] === 's') setEdit(a, { split: { ...a.split, [f[1]]: Math.max(0, val) } });
+    }));
+    d.querySelectorAll('[data-act]').forEach((b) => b.addEventListener('click', () => {
+      if (b.dataset.act === 'erase') eraseLeg(id);
+      else if (b.dataset.act === 'reset') { const keepPath = state.edits[id]?.path ? { path: state.edits[id].path, bearing: state.edits[id].bearing } : null; if (keepPath) state.edits[id] = keepPath; else delete state.edits[id]; changedDesign(); }
+    }));
+  });
+}
+const activeLegs = () => [...state.scene.approaches.filter((a) => !state.edits[a.id]?.removed).map((a) => ({ ...a, ...(state.edits[a.id] || {}) })), ...state.newLegs];
