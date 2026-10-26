@@ -507,3 +507,135 @@ export class Simulation {
       v.entryT = t;
     }
   }
+
+  trackVehicle(v, nv, acc, dt) {
+    if (nv < 0.5) {
+      v.stoppedTime += dt;
+      if (!v.stopped) { v.stops++; v.stopped = true; }
+    } else if (nv > 3) v.stopped = false;
+    // gorivo [L/s]: prazan hod + otpor kretanja + ubrzanje
+    const k = v.truck ? 3.2 : 1;
+    const rate = 0.00028 + 4.0e-5 * nv + 1.6e-4 * Math.max(0, acc) * nv;
+    v.fuel += rate * k * dt;
+  }
+
+  finish(v, t) {
+    this.minuteAcc.served++;
+    if (t > this.opts.warmup) { this.stats.exitedInPeriod++; this.stats.ap[v.ap].exits++; }
+    if (!v.measured) return;
+    const tt = t - v.spawnT;
+    const delay = Math.max(0, tt - v.p.ff);
+    const st = this.stats.ap[v.ap];
+    st.n++; st.delay += delay; st.tt += tt; st.stops += v.stops; st.fuel += v.fuel; st.co2 += v.fuel * (v.truck ? 2.64 : 2.35);
+    this.stats.done.push({ ap: v.ap, move: v.move, key: v.key, delay, tt, stops: v.stops });
+    this.minuteAcc.delay += delay; this.minuteAcc.dn++;
+  }
+
+  sampleQueues(t, measuring) {
+    let totalQ = 0;
+    for (const a of this.aps) {
+      let qv = this.pending[a.idx].length, qm = 0;
+      for (const ln of a.lanes) {
+        let back = null;
+        for (const v of ln.vehicles) if (v.v < 1.5 && ln.len - v.s < 400) { qv++; back = v; }
+        if (back) qm = Math.max(qm, ln.len - back.s + back.len);
+      }
+      qm += this.pending[a.idx].length * 7 / Math.max(1, a.lanesIn);
+      totalQ += qv;
+      if (measuring) {
+        const st = this.stats.ap[a.idx];
+        st.qSamples.push(qm);
+        st.qMaxM = Math.max(st.qMaxM, qm);
+        st.qMaxV = Math.max(st.qMaxV, qv);
+      }
+      a.queueM = qm; a.queueV = qv;
+    }
+    this.minuteAcc.q += totalQ; this.minuteAcc.n++;
+    if (Math.round(t) % 60 === 0) {
+      const m = this.minuteAcc;
+      if (measuring) this.stats.timeline.push({
+        min: Math.round((t - this.opts.warmup) / 60),
+        queue: m.n ? m.q / m.n : 0, served: m.served, delay: m.dn ? m.delay / m.dn : null,
+      });
+      this.minuteAcc = { q: 0, n: 0, served: 0, delay: 0, dn: 0 };
+    }
+  }
+
+  // ---------------------------------------------------------------- prihvatanje praznina
+  // Vraća true ako vozilo v može bezbedno da uđe u raskrsnicu s obzirom na konfliktne tokove.
+  // yieldTo: skup ključeva pokreta kojima v ustupa prvenstvo (ili null), tc: kritični interval [s]
+  gapOK(v, yieldTo, tc, boxFrac = 0.8) {
+    if (this.isRoundabout) return this.ringGapOK(v, tc);
+    const conf = this.conflicts[v.key];
+    // raskrsnica zauzeta konfliktnim vozilom?
+    const cs = this.confS[v.key] || {};
+    for (const u of this.vehicles) {
+      if (u.seg !== 1 || u === v || !conf.has(u.key)) continue;
+      // vozilo u raskrsnici blokira dok ne prođe tačku konflikta
+      const sc = this.confS[u.key]?.[v.key] ?? u.p.len * boxFrac;
+      if (u.s < Math.min(sc + u.len + 1, u.p.len * boxFrac + u.len)) return false;
+    }
+    if (!yieldTo || !yieldTo.size) return true;
+    for (const a of this.aps) {
+      if (a.idx === v.ap) continue;
+      for (const ln of a.lanes) {
+        for (const u of ln.vehicles) {
+          if (!yieldTo.has(u.key)) continue;
+          const d = ln.len - u.s;
+          if (d > 150) continue;
+          // vreme dolaska konfliktnog vozila do tačke konflikta
+          const sc = this.confS[u.key]?.[v.key] ?? 0;
+          // sporo ili zaustavljeno vozilo koje ima pravo prolaza (npr. red koji kreće na zeleno)
+          // stiže za vreme ubrzanja (a ≈ 2 m/s²), a ne D / v
+          const D = d + sc;
+          const eta = u.v > 6 ? D / u.v : Math.min(D / Math.max(u.v, 1), (-u.v + Math.sqrt(u.v * u.v + 4 * D)) / 2);
+          if (eta < tc) return false;
+        }
+      }
+    }
+    return true;
+  }
+
+  ringGapOK(v, tc) {
+    const th = v.p.info.thIn;
+    const myRc = v.p.info.Rc;
+    // vozila sa drugih ulaza koja su već dobila dozvolu, a još nisu na prstenu
+    for (const a of this.aps) {
+      if (a.idx === v.ap) continue;
+      for (const ln of a.lanes) for (const u of ln.vehicles) {
+        if (!u.committed) continue;
+        const I = u.p.info;
+        const delta = mod2pi(th - I.thIn);
+        if (delta > I.span + 0.05) continue;
+        const eta = (ln.len - u.s) / Math.max((u.v + u.p.vT) / 2, 3) + (I.sArcStart + delta * I.Rc) / Math.max(u.p.vT, 3);
+        if (eta < tc) return false;
+      }
+    }
+    for (const u of this.vehicles) {
+      if (u.seg !== 1 || u === v || u.ap === v.ap) continue;
+      const I = u.p.info;
+      let ang, extra = 0;
+      if (u.s < I.sArcStart) { ang = I.thIn; extra = I.sArcStart - u.s; }
+      else if (u.s <= I.sArcEnd) ang = I.thIn + (u.s - I.sArcStart) / I.Rc;
+      else continue;
+      const traveled = ang - I.thIn;
+      const ahead = mod2pi(ang - th) * myRc; // koliko je u ispred tačke ulaska
+      if (ahead < 6 && extra === 0 && u.ap !== v.ap) return false; // fizički zauzeto mesto ulivanja
+      const delta = mod2pi(th - ang);
+      if (traveled + delta > I.span + 0.05) continue; // izlazi pre naše tačke ulaska
+      const eta = (delta * I.Rc + extra) / Math.max(u.v, 3);
+      if (eta < tc) return false;
+    }
+    return true;
+  }
+
+  // ---------------------------------------------------------------- pokretanje
+  runAll(onProgress) {
+    const end = this.opts.warmup + this.opts.duration;
+    let lastP = 0;
+    while (!this.done) {
+      this.step();
+      if (onProgress && this.t - lastP > 300) { lastP = this.t; onProgress(this.t / end); }
+    }
+    return this.results();
+  }
