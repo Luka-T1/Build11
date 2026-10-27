@@ -996,3 +996,126 @@ function renderLegs() {
   });
 }
 const activeLegs = () => [...state.scene.approaches.filter((a) => !state.edits[a.id]?.removed).map((a) => ({ ...a, ...(state.edits[a.id] || {}) })), ...state.newLegs];
+
+$('#btnResetDesign').addEventListener('click', () => { initProposalFromExisting(); changedDesign(); });
+$('#btnEraseAll2').addEventListener('click', eraseAll);
+
+// nova ulica: uvek se spaja sa centrom raskrsnice. Ako je nacrtana preko obrisane postojeće ulice,
+// preuzima njen saobraćaj (brojanje), pa poređenje ostaje na istim podacima.
+function newLegDone(pts) {
+  let xy = pts.map((p) => state.proj.toXY(p.lat, p.lng));
+  if (Math.hypot(...xy[0]) > Math.hypot(...xy[xy.length - 1])) xy.reverse();
+  if (Math.hypot(...xy[0]) > 60) return toast('Počnite u centru');
+  xy = xy.filter((p) => Math.hypot(p[0], p[1]) > 10);
+  if (xy.length < 2 || polylineLength(xy) < 15) return toast('Prekratko');
+  const path = [[0, 0], ...xy];
+  const L0 = polylineLength(path);
+  if (L0 < 320) { const e = pointAt(path, L0); path.push([e[0] + Math.cos(e[2]) * (320 - L0), e[1] + Math.sin(e[2]) * (320 - L0)]); }
+  const p40 = pointAt(path, 40);
+  const bearing = Math.round((bearingOfXY(p40[0], p40[1]) + 360) % 360);
+  const near = activeLegs().find((a) => Math.abs(norm180(a.bearing - bearing)) < 25);
+  if (near) return toast('Ulica već postoji');
+  const old = state.scene.approaches.filter((a) => state.edits[a.id]?.removed && Math.abs(norm180(a.bearing - bearing)) < 30)
+    .sort((x, y) => Math.abs(norm180(x.bearing - bearing)) - Math.abs(norm180(y.bearing - bearing)))[0];
+  if (old) {
+    const e = { ...state.edits[old.id], path, bearing }; delete e.removed;
+    state.edits[old.id] = e; state.sel = old.id;
+    changedDesign();
+    return;
+  }
+  const n = state.newLegs.length + 1;
+  const leg = { id: `n${Date.now().toString(36)}${n}`, name: `Nova ulica ${n}`, bearing, path, lanesIn: 1, lanesOut: 1, speed: 40, volume: 150, split: { L: 30, T: 40, R: 30 }, heavy: 0.03, highway: 'residential', isNew: true, source: 'nova ulica' };
+  state.newLegs.push(leg); state.sel = leg.id;
+  changedDesign();
+}
+
+function renderAdvice() {
+  if (!state.scene) return;
+  let list = [];
+  try {
+    if (designIds().length >= 2) {
+      const sc = curScene();
+      const sim = new Simulation(sc, prDesign(), {});
+      list = adviseDesign(sim, sim.controller.analytic(), sc);
+    }
+  } catch (e) { console.error(e); }
+  const ico = { warn: 'i-warn', tip: 'i-info', info: 'i-info', ok: 'i-check' };
+  const nWarn = list.filter((x) => x.lvl === 'warn').length;
+  $('#adviceCount').textContent = nWarn ? `${nWarn} upozorenj${nWarn === 1 ? 'e' : 'a'}` : '';
+  if (!list.some((x) => x.lvl === 'warn' || x.lvl === 'tip')) list.push({ lvl: 'ok', t: 'Nema očiglednih problema', d: 'Proverite rešenje simulacijom.' });
+  $('#adviceList').innerHTML = list.map((x) => `<li class="${x.lvl}">${icon(ico[x.lvl])}<div><b>${esc(x.t)}</b><p>${esc(x.d)}</p></div></li>`).join('');
+}
+
+// --- period simulacije
+(() => {
+  const opts = Array.from({ length: 24 }, (_, h) => `<option value="${h}">${String(h).padStart(2, '0')}:00</option>`).join('');
+  $('#rangeFrom').innerHTML = opts; $('#rangeTo').innerHTML = opts;
+  $('#rangeFrom').value = '6'; $('#rangeTo').value = '20';
+  $('#simPeriod').addEventListener('change', (e) => {
+    const r = e.target.value === 'range';
+    $('#rangeFromWrap').hidden = !r; $('#rangeToWrap').hidden = !r;
+    if (r) $('#simReps').value = '1';
+  });
+})();
+
+// ------------------------------------------------------------------ simulacija (Web Worker)
+let worker = null, jobId = 0;
+function simulate(scene, design, opts, reps, onProgress) {
+  return new Promise((resolve, reject) => {
+    try { if (!worker) worker = new Worker(new URL('./worker.js', import.meta.url), { type: 'module' }); } catch { worker = null; }
+    if (!worker) { setTimeout(() => { try { resolve(runReplications(scene, design, opts, reps, onProgress)); } catch (e) { reject(e); } }, 30); return; }
+    const id = ++jobId;
+    const h = (e) => {
+      if (e.data.id !== id) return;
+      if (e.data.progress != null) onProgress(e.data.progress);
+      else { worker.removeEventListener('message', h); e.data.error ? reject(new Error(e.data.error)) : resolve(e.data.result); }
+    };
+    worker.addEventListener('message', h);
+    worker.onerror = (err) => { worker = null; reject(new Error('Greška u pozadinskoj simulaciji: ' + (err.message || ''))); };
+    worker.postMessage({ id, scene, design, opts, reps });
+  });
+}
+
+$('#btnSimulate').addEventListener('click', async () => {
+  stopAnim();
+  if (designIds().length < 3) return toast('Najmanje 3 ulice');
+  if (activeLegs().filter((a) => a.lanesIn > 0).length < 2) return toast('Nije moguće');
+  setTool('select');
+  const btn = $('#btnSimulate'), pg = $('#simProgress');
+  btn.disabled = true; pg.hidden = false;
+  const bar = pg.querySelector('div'), lbl = pg.querySelector('span');
+  const dur = +$('#simDur').value, reps = +$('#simReps').value;
+  const opts = { duration: dur, warmup: 600, dt: 0.5, seed: 11 };
+  let hours = [state.hour];
+  if ($('#simPeriod').value === 'range') {
+    const a = +$('#rangeFrom').value, b = +$('#rangeTo').value;
+    hours = []; for (let h = a; ; h = (h + 1) % 24) { hours.push(h); if (h === b || hours.length >= 24) break; }
+  }
+  const jobs = hours.length * 2;
+  let done = 0;
+  const prog = (label) => (p) => { const v = (done + p) / jobs * 100; bar.style.width = v + '%'; lbl.textContent = `${label} ${Math.round(v)}%`; };
+  try {
+    const hourly = [];
+    for (const h of hours) {
+      const sc = curScene(h);
+      const tag = hours.length > 1 ? `${hourLabel(h)}:` : '';
+      const ex = await simulate(sc, exDesign(), opts, reps, prog(`${tag} postojeće`)); done++;
+      const pr = await simulate(sc, prDesign(h), opts, reps, prog(`${tag} predlog`)); done++;
+      hourly.push({ h, ex, pr });
+    }
+    // prikazuje se sat sa najvećim zahtevom (merodavan za projektovanje)
+    const main = hourly.reduce((m, x) => (x.ex.total.demand > m.ex.total.demand ? x : m), hourly[0]);
+    const sc = curScene(main.h);
+    state.results = {
+      ex: main.ex, pr: main.pr, hour: main.h, hourly: hourly.length > 1 ? hourly : null,
+      analytic: { ex: analyticVC(sc, exDesign()), pr: analyticVC(sc, prDesign(main.h)) },
+      exType: exDesign().type, prType: prDesign().type, exLabel: DESIGN_LABEL[state.exKey], prLabel: state.prControl === 'none' && state.prKey.startsWith('priority') ? 'Znakovi na sporednim ulicama' : DESIGN_LABEL[state.prKey],
+      reliability: reliability(sc), at: new Date().toISOString(),
+      bearings: Object.fromEntries([...curScene().approaches.map((x) => [x.id, state.edits[x.id]?.bearing ?? x.bearing]), ...state.newLegs.map((x) => [x.id, x.bearing])]),
+    };
+    renderReport($('#report'), state.results);
+    enableSteps(4); goStep(4);
+  } catch (e) {
+    console.error(e); toast('Greška u simulaciji: ' + e.message, 6000);
+  } finally { btn.disabled = false; pg.hidden = true; bar.style.width = '0'; }
+});
