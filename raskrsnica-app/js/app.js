@@ -1119,3 +1119,141 @@ $('#btnSimulate').addEventListener('click', async () => {
     console.error(e); toast('Greška u simulaciji: ' + e.message, 6000);
   } finally { btn.disabled = false; pg.hidden = true; bar.style.width = '0'; }
 });
+
+function analyticVC(scene, design) {
+  const sim = new Simulation(scene, design, {});
+  const caps = sim.controller.analytic();
+  const out = {};
+  sim.aps.forEach((a, i) => { if (caps[i]) out[a.id] = a.volEff / caps[i]; });
+  return out;
+}
+
+// ------------------------------------------------------------------ animacija
+let anim = null;
+function startAnim(which) {
+  stopAnim();
+  const h = state.results?.hour ?? state.hour;
+  const design = which === 'existing' ? exDesign() : prDesign(h);
+  const sim = new Simulation(curScene(h), design, { duration: 3600 * 4, warmup: 0, seed: 5 });
+  for (let i = 0; i < 240; i++) sim.step();
+  anim = { sim, last: performance.now(), playing: true, which };
+  state.view = which;
+  $$('#viewToggle button').forEach((b) => b.classList.toggle('active', b.dataset.view === which));
+  canvas.set(sim, state.proj);
+  $('#animBar').hidden = false; $('#speedLegend').hidden = false;
+  $('#animPlay').innerHTML = icon('i-pause');
+  if (window.innerWidth < 820) $('#panel').classList.add('collapsed');
+  focusScene(Math.max(map.getZoom(), 17));
+  requestAnimationFrame(tick);
+}
+function tick(now) {
+  if (!anim) return;
+  const dtReal = Math.min(0.1, (now - anim.last) / 1000); anim.last = now;
+  if (anim.playing) {
+    anim.acc = (anim.acc || 0) + dtReal * +$('#animSpeed').value;
+    let n = 0;
+    while (anim.acc >= anim.sim.opts.dt && n < 400) { anim.sim.step(); anim.acc -= anim.sim.opts.dt; n++; }
+    canvas.draw();
+    const s = anim.sim, t = Math.floor(s.t);
+    $('#animClock').textContent = `${String(Math.floor(t / 60)).padStart(2, '0')}:${String(t % 60).padStart(2, '0')}`;
+    const q = s.aps.reduce((x, a) => x + (a.queueV || 0), 0);
+    $('#animStats').textContent = `${anim.which === 'existing' ? 'Postojeće' : 'Predlog'} · u mreži ${s.vehicles.length} · u redu ${q}`;
+  }
+  requestAnimationFrame(tick);
+}
+function stopAnim() {
+  if (!anim) return;
+  anim = null;
+  $('#animBar').hidden = true; $('#speedLegend').hidden = true;
+  $('#panel').classList.remove('collapsed');
+  setView(state.view);
+}
+$$('[data-anim]').forEach((b) => b.addEventListener('click', () => startAnim(b.dataset.anim)));
+$('#animPlay').addEventListener('click', () => { if (!anim) return; anim.playing = !anim.playing; $('#animPlay').innerHTML = icon(anim.playing ? 'i-pause' : 'i-play'); });
+$('#animClose').addEventListener('click', stopAnim);
+
+// ------------------------------------------------------------------ izvoz i projekat
+function download(name, text, type) {
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(new Blob([text], { type }));
+  a.download = name; a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 2000);
+}
+$('#btnCSV').addEventListener('click', () => state.results && download('raskrsnica-poredjenje.csv', '﻿' + toCSV(state.results), 'text/csv'));
+$('#btnJSON').addEventListener('click', () => download('raskrsnica-projekat.json', JSON.stringify({
+  version: 3, scene: state.scene, hour: state.hour, exKey: state.exKey, exParams: state.exParams, prKey: state.prKey, prParams: state.prParams, prControl: state.prControl, signs: state.signs, legSigns: state.legSigns,
+  edits: state.edits, newLegs: state.newLegs, results: state.results,
+}, null, 1), 'application/json'));
+$('#btnPrint').addEventListener('click', () => window.print());
+$('#btnBack3').addEventListener('click', () => goStep(3));
+$('#loadProject').addEventListener('change', async (e) => {
+  const f = e.target.files[0]; if (!f) return;
+  try {
+    const j = JSON.parse(await f.text());
+    const edits = { ...(j.edits || {}) };
+    for (const [id, n] of Object.entries(j.lanes || {})) edits[id] = { lanesIn: n, ...(edits[id] || {}) }; // projekti iz verzije 1
+    Object.assign(state, { exKey: j.exKey, exParams: j.exParams || {}, prKey: j.prKey, prParams: j.prParams || {}, prControl: j.prControl || 'none', signs: j.signs || {}, legSigns: j.legSigns || {}, edits, newLegs: j.newLegs || [], results: j.results || null, hour: j.hour ?? j.scene.baseHour ?? 8, sel: null });
+    state.scene = j.scene;
+    if (!j.prControl) applyTemplate(j.prKey || 'roundabout-1'); // projekti iz ranijih verzija
+    setScene(j.scene, true);
+    if (state.results) { renderReport($('#report'), state.results); enableSteps(4); }
+    $('#settings').close(); toast('Otvoreno');
+  } catch (err) { toast('Fajl projekta nije ispravan: ' + err.message); }
+});
+
+// ------------------------------------------------------------------ pretraga, lokacija, podešavanja, pojmovi
+$('#searchForm').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  const q = $('#searchInput').value.trim(); if (!q) return;
+  const ul = $('#searchResults');
+  try {
+    const res = await fetch(`${CONFIG.geocodeUrl}?format=json&limit=6&accept-language=sr-Latn&q=${encodeURIComponent(q)}`);
+    const list = await res.json();
+    ul.innerHTML = list.length ? list.map((r, i) => `<li data-i="${i}">${esc(r.display_name)}</li>`).join('') : '<li>Nema rezultata</li>';
+    ul.hidden = false;
+    ul.querySelectorAll('li[data-i]').forEach((li) => li.addEventListener('click', () => {
+      const r = list[+li.dataset.i]; map.setView([+r.lat, +r.lon], 18); ul.hidden = true;
+    }));
+  } catch { toast('Nema veze'); }
+});
+document.addEventListener('click', (e) => { if (!e.target.closest('#searchForm')) $('#searchResults').hidden = true; });
+$('#btnLocate').addEventListener('click', () => map.locate({ setView: true, maxZoom: 18 }));
+map.on('locationerror', () => toast('Lokacija nije dostupna.'));
+function openSettings() { $('#tomtomKey').value = getTomTomKey(); $('#valueOfTime').value = CONFIG.valueOfTime; $('#settings').showModal(); }
+$('#btnSettings').addEventListener('click', openSettings);
+$('#saveSettings').addEventListener('click', () => {
+  try {
+    localStorage.setItem('tomtomKey', $('#tomtomKey').value.trim());
+    const v = parseFloat($('#valueOfTime').value);
+    if (v > 0) { CONFIG.valueOfTime = v; localStorage.setItem('valueOfTime', String(v)); }
+  } catch {}
+  if (state.results) renderReport($('#report'), state.results);
+  toast('Sačuvano');
+});
+$('#glossary').innerHTML = GLOSSARY.map(([t, d]) => `<dt>${t}</dt><dd>${d}</dd>`).join('');
+$('#btnHelp').addEventListener('click', () => $('#help').showModal());
+// video uputstvo: samo pri prvom otvaranju, kasnije dugmetom
+function openTutorial() {
+  const d = $('#tutorial'), v = $('#tutorialVideo');
+  d.showModal(); v.currentTime = 0; v.play().catch(() => {});
+}
+$('#tutorial').addEventListener('close', () => { $('#tutorialVideo').pause(); try { localStorage.setItem('tutorialSeen', '1'); } catch {} });
+$('#btnTutorial').addEventListener('click', openTutorial);
+(() => { let seen = false; try { seen = localStorage.getItem('tutorialSeen') === '1'; } catch {} if (!seen && !navigator.webdriver) setTimeout(openTutorial, 400); })();
+
+// telefon: donji list
+new MutationObserver(() => {
+  const p = $('#panel');
+  document.body.dataset.sheet = p.classList.contains('collapsed') ? 'collapsed' : p.classList.contains('expanded') ? 'expanded' : 'normal';
+}).observe($('#panel'), { attributes: true, attributeFilter: ['class'] });
+document.body.dataset.sheet = 'normal';
+$('#panelHandle').addEventListener('click', () => {
+  const p = $('#panel');
+  if (p.classList.contains('collapsed')) p.classList.remove('collapsed');
+  else if (p.classList.contains('expanded')) { p.classList.remove('expanded'); p.classList.add('collapsed'); }
+  else p.classList.add('expanded');
+});
+
+if ('serviceWorker' in navigator && location.protocol !== 'file:') navigator.serviceWorker.register('sw.js').catch(() => {});
+
+window.__app = { state, pickSign, placeSign, openPop, closePops, map, startAnim, stopAnim, setScene, goStep, renderDesign, newLegDone, drawCircleDone, setTool, eraseAll, eraseLeg, select, toggleSign, setControl, applyTemplate, hitTest };
