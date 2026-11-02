@@ -1,31 +1,31 @@
 // =====================================================================================
-//  INTERSECTION CONTROLLER – šablon (template) za upravljanje raskrsnicom
+//  INTERSECTION CONTROLLER – template for intersection control
 // =====================================================================================
-//  Svaki tip raskrsnice je jedna klasa koja nasleđuje IntersectionController i
-//  implementira isti interfejs. Simulacija ne zna ništa o semaforima ili kružnim
-//  tokovima – samo pita kontroler "sme li ovo vozilo da uđe?".
+//  Every intersection type is one class that extends IntersectionController and
+//  implements the same interface. The simulation knows nothing about signals or
+//  roundabouts – it only asks the controller "may this vehicle enter?".
 //
-//    update(t, dt)        – napreduje interno stanje (faze, tajmeri, detektori)
-//    requiresStop(veh)    – da li vozilo mora potpuno da stane (znak STOP)
-//    permit(veh, t, d)    – da li vozilo na d metara od linije sme da uđe u raskrsnicu
-//    signalState(apIdx)   – stanje signala po prilazu (za crtanje) ili null
-//    describe()           – opis plana upravljanja (za izveštaj)
-//    analytic()           – analitička (HCM) procena kapaciteta po prilazu, za v/c
+//    update(t, dt)        – advances internal state (phases, timers, detectors)
+//    requiresStop(veh)    – whether the vehicle must come to a full stop (STOP sign)
+//    permit(veh, t, d)    – whether a vehicle d metres from the line may enter
+//    signalState(apIdx)   – signal state per approach (for drawing) or null
+//    describe()           – description of the control plan (for the report)
+//    analytic()           – analytical (HCM) capacity per approach, for v/c
 //
-//  Novi tip upravljanja (npr. adaptivni SCOOT/SCATS, rampni semafor, turbo kružni tok)
-//  dodaje se pisanjem nove klase i registracijom u createController().
+//  A new control type (e.g. adaptive SCOOT/SCATS, ramp metering, turbo roundabout)
+//  is added by writing a new class and registering it in createController().
 // =====================================================================================
 
 import { bearingToAngle, norm180 } from './geometry.js';
 
 const TWO_PI = Math.PI * 2;
 const mod2pi = (x) => ((x % TWO_PI) + TWO_PI) % TWO_PI;
-const SAT = 1800; // zasićeni tok [voz/h/traci]
+const SAT = 1800; // saturation flow [veh/h/lane]
 
 export class IntersectionController {
   constructor(sim, params = {}) { this.sim = sim; this.params = params; }
   update() {}
-  // na kom rastojanju [m] od linije vozilo "pita" kontroler za dozvolu
+  // distance [m] from the line at which a vehicle "asks" the controller for a permit
   decisionDist(v) { return Math.max(4, v.v * 2.2 + 3); }
   requiresStop() { return false; }
   permit() { return true; }
@@ -33,12 +33,12 @@ export class IntersectionController {
   describe() { return { label: 'Bez upravljanja', lines: [] }; }
   analytic() { return this.sim.aps.map(() => null); }
 
-  // interval sleđenja meri se u trenutku kada vozilo stigne do linije (t + ta)
+  // follow-up headway is measured when the vehicle reaches the line (t + ta)
   followUpOK(v, t, tf, ta = 0) { return t + ta - Math.max(v.lane.lastEntryT, v.lane.plannedT ?? -1e9) >= tf; }
   approachVolume(i) { return this.sim.aps[i].volume; }
 }
 
-// ------------------------------------------------------------------ pomoćne funkcije
+// ------------------------------------------------------------------ helpers
 function pairApproaches(aps) {
   const used = new Set(), axes = [];
   const act = aps.filter((a) => a.lanesIn > 0 || a.lanesOut > 0);
@@ -54,12 +54,12 @@ function pairApproaches(aps) {
     used.add(a.idx);
     if (best) { used.add(best.idx); axes.push([a.idx, best.idx]); } else axes.push([a.idx]);
   }
-  return axes; // sortirano po opterećenju
+  return axes; // sorted by volume
 }
 
-// Kalibracija kritičnog intervala: u simulaciji konfliktni tok nije potpuno slučajan (vozila
-// drže minimalni razmak tm), pa se tc podešava tako da kapacitet simulacije odgovara HCM 7
-// jednačini za dati konfliktni tok (Tanner/Cowan M3 model: c = q·e^(−λ(tc−tm)) / (1−e^(−λ·tf))).
+// Critical headway calibration: in the simulation the conflicting flow is not fully random (vehicles
+// keep a minimum headway tm), so tc is tuned so that the simulated capacity matches the HCM 7
+// equation for the given conflicting flow (Tanner/Cowan M3 model: c = q·e^(−λ(tc−tm)) / (1−e^(−λ·tf))).
 export function calibratedTc(vc, cTarget, tf, tm, tc0) {
   const q = vc / 3600;
   if (q < 0.005 || !(cTarget > 0)) return tc0;
@@ -71,7 +71,7 @@ export function calibratedTc(vc, cTarget, tf, tm, tc0) {
 }
 const harders = (vc, tc, tf) => (vc < 1 ? 3600 / tf : vc * Math.exp(-vc * tc / 3600) / (1 - Math.exp(-vc * tf / 3600)));
 
-// ================================================================== SEMAFOR
+// ================================================================== SIGNAL
 export class SignalController extends IntersectionController {
   constructor(sim, params) {
     super(sim, params);
@@ -80,7 +80,7 @@ export class SignalController extends IntersectionController {
     this.buildPhases(params.phasing || 'two');
     this.computeTiming();
     this.phase = 0; this.stage = 'G'; this.timer = 0;
-    this.dynamic = true; // dozvola se preispituje svakog koraka (promena signala)
+    this.dynamic = true; // the permit is re-checked every step (signal changes)
   }
 
   decisionDist() { return 90; }
@@ -91,15 +91,15 @@ export class SignalController extends IntersectionController {
     const phases = [];
     const movesOf = (i, types) => Object.values(moves).filter((m) => m.from === i && types.includes(m.move)).map((m) => m.key);
     if (scheme === 'split') {
-      for (const a of aps) if (a.lanesIn > 0) phases.push({ name: `Faza ${a.name || a.idx}`, moves: Object.fromEntries(movesOf(a.idx, 'LTR').map((k) => [k, 'P'])) });
+      for (const a of aps) if (a.lanesIn > 0) phases.push({ name: `Phase ${a.name || a.idx}`, moves: Object.fromEntries(movesOf(a.idx, 'LTR').map((k) => [k, 'P'])) });
     } else {
       for (const ax of axes) {
         const label = ax.map((i) => aps[i].dirName || i).join('–');
         if (ax.length === 2 && scheme === 'protLeft') {
           const left = {}, main = {};
           for (const i of ax) { movesOf(i, 'L').forEach((k) => (left[k] = 'P')); movesOf(i, 'TR').forEach((k) => (main[k] = 'P')); }
-          if (Object.keys(left).length) phases.push({ name: `${label} levo (zaštićeno)`, moves: left });
-          if (Object.keys(main).length) phases.push({ name: `${label} pravo/desno`, moves: main });
+          if (Object.keys(left).length) phases.push({ name: `${label} left (protected)`, moves: left });
+          if (Object.keys(main).length) phases.push({ name: `${label} through/right`, moves: main });
         } else {
           const mv = {};
           for (const i of ax) {
@@ -111,7 +111,7 @@ export class SignalController extends IntersectionController {
       }
     }
     this.phases = phases.filter((p) => Object.keys(p.moves).length);
-    // pokreti za koje se proverava prihvatanje praznine (dozvoljeno levo)
+    // movements that need gap acceptance (permitted left)
     for (const ph of this.phases) {
       ph.yieldTo = {};
       for (const [k, mode] of Object.entries(ph.moves)) {
@@ -119,9 +119,9 @@ export class SignalController extends IntersectionController {
         ph.yieldTo[k] = new Set([...this.sim.conflicts[k]].filter((c) => ph.moves[c] === 'P'));
       }
     }
-    // Pešački prelazi. Prelaz preko kraka i dobija zeleno u fazi u kojoj nijedno vozilo ne izlazi
-    // sa kraka i i nijedno ne ulazi pravo u krak i (skretači u krak i ustupaju pešacima).
-    // Opcija "isključiva pešačka faza": sva vozila stoje, svi pešaci prelaze istovremeno.
+    // Pedestrian crossings. The crossing over leg i gets green in a phase where no vehicle leaves
+    // leg i and none enters leg i going straight (turners into leg i yield to pedestrians).
+    // Option "exclusive pedestrian phase": all vehicles stop, all pedestrians cross at once.
     const cws = aps.filter((a) => a.cw);
     this.pedMode = this.params.pedPhase === 'exclusive' ? 'exclusive' : 'concurrent';
     for (const ph of this.phases) ph.walk = new Set();
@@ -133,26 +133,26 @@ export class SignalController extends IntersectionController {
         }
       }
       const unserved = cws.filter((a) => !this.phases.some((ph) => ph.walk.has(a.idx)));
-      if (unserved.length) this.phases.push({ name: 'Pešaci (sva vozila stoje)', moves: {}, yieldTo: {}, ped: true, walk: new Set(unserved.map((a) => a.idx)) });
+      if (unserved.length) this.phases.push({ name: 'Pedestrians (all vehicles stop)', moves: {}, yieldTo: {}, ped: true, walk: new Set(unserved.map((a) => a.idx)) });
     }
   }
 
-  // najkraće zeleno koje omogućava pešacima da bezbedno pređu: 5 s polazak + dužina / 1,2 m/s
-  // Minimum važi samo za "glavnu" fazu prelaza (ph.pedPrimary); u ostalim fazama pešaci prelaze
-  // samo ako zeleno to dozvoljava, pa ne produžavaju ciklus bez potrebe.
+  // shortest green that lets pedestrians cross safely: 5 s start-up + length / 1.2 m/s
+  // The minimum applies only to the crossing's "primary" phase (ph.pedPrimary); in other phases pedestrians
+  // cross only if the green allows it, so they don't lengthen the cycle needlessly.
   pedMinGreen(ph, all = false) {
     let g = 0;
     for (const i of ph.walk || []) if (all || !ph.pedPrimary || ph.pedPrimary.has(i)) g = Math.max(g, 5 + this.sim.aps[i].cw.dur);
     return Math.ceil(g);
   }
 
-  // Webster: optimalni ciklus C0 = (1.5L + 5) / (1 - Y), zeleno proporcionalno kritičnim y.
-  // Posle raspodele poštuju se minimumi za pešake; ručno zadata zelena (params.greens) imaju prednost.
+  // Webster: optimal cycle C0 = (1.5L + 5) / (1 - Y), green proportional to the critical y.
+  // After the split, pedestrian minimums are enforced; manually set greens (params.greens) take precedence.
   computeTiming() {
     const { aps, moves } = this.sim;
-    // Kritični odnos protoka y po fazi. Dozvoljeno levo (uz propuštanje) se preračunava u
-    // ekvivalentna vozila pravo: E_L = s_pravo / s_levo, gde je s_levo zasićeni tok levih kroz
-    // praznine suprotnog toka (tc 4,5 s, tf 2,5 s; HCM). Desno: E_R = 1,18 (HCM).
+    // Critical flow ratio y per phase. A permitted left is converted into
+    // through-vehicle equivalents: E_L = s_through / s_left, where s_left is the saturation flow of lefts through
+    // gaps in the opposing flow (tc 4.5 s, tf 2.5 s; HCM). Right: E_R = 1.18 (HCM).
     const ys = this.phases.map((ph) => {
       if (ph.ped) return 0;
       let y = 0;
@@ -174,21 +174,21 @@ export class SignalController extends IntersectionController {
       for (const g of byAp.values()) {
         const fhv = 1 / (1 + (g.a.heavy ?? 0.05));
         y = Math.max(y, g.eq / (g.lanes.size * SAT * fhv));
-        // pokret ograničen na deo traka (npr. levo samo iz leve trake) – ta traka je kritična
+        // a movement limited to some lanes (e.g. left only from the left lane) – that lane is critical
         for (const pt of g.parts) if (pt.n < g.lanes.size) y = Math.max(y, pt.eq / (pt.n * SAT * fhv));
       }
       return Math.max(y, 0.03);
     });
     const n = this.phases.length;
-    const L = n * 5; // izgubljeno vreme po fazi [s]
+    const L = n * 5; // lost time per phase [s]
     const Y = ys.reduce((s, y) => s + y, 0);
     const pedFixed = this.phases.reduce((s, ph) => s + (ph.ped ? this.pedMinGreen(ph, true) : 0), 0);
-    // Isključiva pešačka faza je za vozila izgubljeno vreme: ulazi u L u Websterovoj formuli.
+    // An exclusive pedestrian phase is lost time for vehicles: it goes into L in Webster's formula.
     let C = typeof this.params.cycle === 'number' ? this.params.cycle : Y < 0.95 ? (1.5 * (L + pedFixed) + 5) / (1 - Y) : 150;
     C = Math.max(30 + n * 10, Math.min(150, Math.round(C)));
     const gTot = Math.max(n * 7, C - n * (this.yellow + this.allRed) - pedFixed);
     this.Y = Y;
-    // glavna faza svakog prelaza = faza sa najdužim zelenim za vozila među onima u kojima prelaz ima zeleno
+    // each crossing's primary phase = the phase with the longest vehicle green among those where the crossing has green
     const g0 = this.phases.map((ph, i) => ph.ped ? 0 : gTot * ys[i] / (Y || 1));
     for (const ph of this.phases) ph.pedPrimary = new Set();
     for (const a of aps) if (a.cw) {
@@ -257,8 +257,8 @@ export class SignalController extends IntersectionController {
     const ph = this.phases[this.phase];
     const mode = ph.moves[v.key];
     if (!mode) {
-      // dopunska zelena strelica za desno: skretanje na crveno uz ustupanje prvenstva
-      // svim vozilima kojima je upaljeno zeleno/žuto i pešacima (vozilo prilazi skoro do zaustavljanja)
+      // supplementary green right arrow: turning on red while yielding
+      // to all vehicles with green/amber and to pedestrians (the vehicle approaches almost to a stop)
       if (v.move === 'R' && this.sim.aps[v.ap].rightArrow && d < 6 && v.v < 3) {
         const green = this.stage === 'AR' ? null : new Set([...this.sim.conflicts[v.key]].filter((k) => ph.moves[k]));
         return this.sim.gapOK(v, green, 6.2 + Math.max(0, ta - 1));
@@ -269,14 +269,14 @@ export class SignalController extends IntersectionController {
       if (mode === 'P') return this.sim.gapOK(v, null, 0);
       return this.sim.gapOK(v, ph.yieldTo[v.key], 4.5);
     }
-    if (this.stage === 'Y' && d < (v.v * v.v) / (2 * 3.5) + 1) return true; // ne može bezbedno da stane
-    // "sneakers": levo skretanje koje čeka na sredini raskrsnice prolazi na kraju faze
+    if (this.stage === 'Y' && d < (v.v * v.v) / (2 * 3.5) + 1) return true; // cannot stop safely
+    // "sneakers": a left turner waiting in the middle of the junction clears at the end of the phase
     if (this.stage !== 'G' && mode === 'p' && d < 3 && v.v < 2 && this.timer < 2.5) return this.sim.gapOK(v, ph.yieldTo[v.key], 1.5, 0.4);
     return false;
   }
 
-  // zeleno za pešake na prelazu preko kraka i: samo u fazi sa pešacima, i samo dok ima
-  // dovoljno zelenog do kraja faze da pešak pređe ceo prelaz
+  // pedestrian green on the crossing over leg i: only in a phase with pedestrians, and only while
+  // enough green remains for a pedestrian to cross completely
   walk(i) {
     const ph = this.phases[this.phase];
     if (this.stage !== 'G' || !ph.walk.has(i)) return false;
@@ -307,12 +307,12 @@ export class SignalController extends IntersectionController {
 
   describe() {
     return {
-      label: this.actuated ? 'Semafor – adaptivni (detektori)' : 'Semafor – fiksni plan (Webster)',
+      label: this.actuated ? 'Traffic signal – actuated (detectors)' : 'Traffic signal – fixed time (Webster)',
       cycle: this.cycle,
       lines: [
-        `Ciklus ${this.cycle} s (žuto ${this.yellow} s, sve crveno ${this.allRed} s)`,
-        ...this.phases.map((p, i) => `Faza ${i + 1}: ${p.name} – zeleno ${p.green} s${this.actuated ? ` (min ${p.minGreen}, max ${Math.round(p.maxGreen)})` : ''}${p.walk.size && !p.ped ? `, pešaci: ${[...p.walk].map((j) => this.sim.aps[j].dirName).join(', ')}` : ''}`),
-        ...(this.manual ? ['Zelena vremena zadata ručno'] : []),
+        `Cycle ${this.cycle} s (amber ${this.yellow} s, all-red ${this.allRed} s)`,
+        ...this.phases.map((p, i) => `Phase ${i + 1}: ${p.name} – green ${p.green} s${this.actuated ? ` (min ${p.minGreen}, max ${Math.round(p.maxGreen)})` : ''}${p.walk.size && !p.ped ? `, pedestrians: ${[...p.walk].map((j) => this.sim.aps[j].dirName).join(', ')}` : ''}`),
+        ...(this.manual ? ['Green times set manually'] : []),
       ],
       phases: this.phases.map((p) => ({ name: p.name, green: p.green, ped: !!p.ped, pedMin: p.pedMin, y: p.y })),
       yellow: this.yellow, allRed: this.allRed,
@@ -331,8 +331,8 @@ export class SignalController extends IntersectionController {
   }
 }
 
-// ================================================================== PRVENSTVO (STOP / USTUPI)
-const GAP = { // HCM 7, dvotračni glavni put
+// ================================================================== PRIORITY (STOP / YIELD)
+const GAP = { // HCM 7, two-lane major road
   majorL: { tc: 4.1, tf: 2.2 }, minorR: { tc: 6.2, tf: 3.3 }, minorT: { tc: 6.5, tf: 4.0 }, minorL: { tc: 7.1, tf: 3.5 },
 };
 
@@ -358,7 +358,7 @@ export class PriorityController extends IntersectionController {
     }
     this.yieldTo = {};
     for (const k of Object.keys(moves)) this.yieldTo[k] = new Set([...sim.conflicts[k]].filter((c) => this.rank[c] < this.rank[k]));
-    // kalibrisani tc po pokretu (cilj: HCM 7 kapacitet pokreta, Harders)
+    // calibrated tc per movement (target: HCM 7 movement capacity, Harders)
     this.tcSim = {};
     for (const k of Object.keys(moves)) {
       const g = this.gap[k]; if (!g) continue;
@@ -368,7 +368,7 @@ export class PriorityController extends IntersectionController {
   }
   static TM = 1.2;
 
-  // stopLegs: krakovi sa znakom STOP kada ih projektant postavi pojedinačno (ostali sporedni imaju "ustupi")
+  // stopLegs: legs with a STOP sign when the designer places them individually (other minor legs get "yield")
   requiresStop(v) {
     if (this.major.has(v.ap)) return false;
     if (Array.isArray(this.params.stopLegs)) return this.params.stopLegs.includes(v.ap);
@@ -380,18 +380,18 @@ export class PriorityController extends IntersectionController {
   permit(v, t, d, ta = 0) {
     const g = this.gap[v.key];
     if (!g) return this.sim.gapOK(v, null, 0);
-    // kod STOP znaka vreme sleđenja nastaje fizički (zaustavljanje + polazak), kod "ustupi" se kontroliše tf
+    // with a STOP sign the follow-up time arises physically (stop + start); with "yield" tf is enforced
     if (!this.requiresStop(v) && !this.followUpOK(v, t, g.tf, ta)) return false;
-    // kod STOP-a tc se meri od zaustavljenog vozila na liniji (ta do ~1 s je već sadržano u tc)
+    // with STOP, tc is measured from a vehicle stopped at the line (ta up to ~1 s is already in tc)
     return this.sim.gapOK(v, this.yieldTo[v.key], this.tcSim[v.key] + (this.requiresStop(v) ? Math.max(0, ta - 1) : ta));
   }
 
   describe() {
     const names = [...this.major].map((i) => this.sim.aps[i].name || i).join(' – ');
-    const label = this.params.none ? 'Bez saobraćajnih znakova (glavni pravac uzet po opterećenju)'
-      : Array.isArray(this.params.stopLegs) ? 'Znakovi STOP / ustupi prvenstvo na sporednim krakovima'
-      : this.params.stop === false ? 'Prvenstvo prolaza (znak "Ukrštanje sa putem sa prvenstvom")' : 'Raskrsnica sa znakom STOP na sporednom putu';
-    return { label, lines: [`Glavni pravac: ${names}`, 'Kritični intervali (HCM): levo s glavnog 4,1 s; sporedni desno 6,2 s, pravo 6,5 s, levo 7,1 s'] };
+    const label = this.params.none ? 'No signs (major road chosen by volume)'
+      : Array.isArray(this.params.stopLegs) ? 'STOP / give way signs on the minor legs'
+      : this.params.stop === false ? 'Priority control ("Give way" sign)' : 'STOP sign on the minor road';
+    return { label, lines: [`Major road: ${names}`, 'Critical headways (HCM): major left 4.1 s; minor right 6.2 s, through 6.5 s, left 7.1 s'] };
   }
 
   analytic() {
@@ -407,12 +407,12 @@ export class PriorityController extends IntersectionController {
         const c = 3600 / g.tf * Math.exp(-vc * (g.tc - g.tf / 2) / 3600);
         cap += m.volume / Math.max(c, 1); vol += m.volume;
       }
-      return vol > 0 ? vol / cap : null; // kapacitet zajedničke trake: Σv / Σ(v/c)
+      return vol > 0 ? vol / cap : null; // shared-lane capacity: Σv / Σ(v/c)
     });
   }
 }
 
-// ================================================================== SVE-STOP
+// ================================================================== ALL-WAY STOP
 export class AllWayStopController extends IntersectionController {
   requiresStop() { return true; }
   signFor() { return 'stop'; }
@@ -432,32 +432,32 @@ export class AllWayStopController extends IntersectionController {
     this.lastEntry = t;
     return true;
   }
-  describe() { return { label: 'Raskrsnica sa STOP znakom na svim prilazima', lines: ['Redosled: ko prvi stane, prvi prolazi'] }; }
+  describe() { return { label: 'All-way STOP', lines: ['Order: first to stop, first to go'] }; }
   analytic() {
     const tot = this.sim.aps.reduce((s, a) => s + a.volume, 0) || 1;
     return this.sim.aps.map((a) => (a.lanesIn ? Math.max(250, 1600 * a.volume / tot) * (a.lanesIn > 1 ? 1.2 : 1) : null));
   }
 }
 
-// ================================================================== KRUŽNI TOK
+// ================================================================== ROUNDABOUT
 export class RoundaboutController extends IntersectionController {
   constructor(sim, params) {
     super(sim, params);
-    // HCM 7 (jedn. 22-1..22-4): 1 traka c = 1380·e^(−0.00102·vc); 2 trake: desna 1420·e^(−0.00085·vc), leva 1350·e^(−0.00092·vc)
+    // HCM 7 (eq. 22-1..22-4): 1 lane c = 1380·e^(−0.00102·vc); 2 lanes: right 1420·e^(−0.00085·vc), left 1350·e^(−0.00092·vc)
     this.g = sim.ringLanes > 1 ? { tc: 4.4, tf: 2.55 } : { tc: 5.0, tf: 2.6 };
     this.vc = this.conflictingFlows();
     this.tcSim = this.vc.map((vc, i) => {
       if (vc == null) return this.g.tc;
       const c = sim.ringLanes > 1 ? 1420 * Math.exp(-0.00085 * vc) : 1380 * Math.exp(-0.00102 * vc);
-      // dodatna empirijska korekcija za jako opterećen prsten (dobijena validacijom, tests/validation.test.mjs)
+      // extra empirical correction for a heavily loaded ring (from validation, tests/validation.test.mjs)
       return calibratedTc(vc, c, this.g.tf, RoundaboutController.TM, this.g.tc) - 0.7 * Math.min(1, Math.max(0, (vc - 450) / 450));
     });
   }
   static TM = 2.6;
   decisionDist() { return 60; }
   permit(v, t, d, ta = 0) {
-    // −0,2 s: kompenzacija vremena ubrzanja u simulaciji (kalibrisano na 1380 voz/h pri vc = 0)
-    // jednotračni kružni tok ima jednu ulaznu traku: sve trake prilaza se ulivaju u nju
+    // −0.2 s: compensates acceleration time in the simulation (calibrated to 1380 veh/h at vc = 0)
+    // a single-lane roundabout has one entry lane: all approach lanes merge into it
     if (this.sim.ringLanes === 1) {
       const lanes = this.sim.aps[v.ap].lanes;
       const last = Math.max(...lanes.map((l) => Math.max(l.lastEntryT, l.plannedT ?? -1e9)));
@@ -466,13 +466,13 @@ export class RoundaboutController extends IntersectionController {
     return this.sim.gapOK(v, null, this.tcSim[v.ap] + Math.max(0, ta - 1));
   }
   describe() {
-    return { label: `Kružni tok – ${this.sim.ringLanes === 1 ? 'jednotračni' : 'dvotračni'}`, lines: [`Spoljni poluprečnik ${this.sim.R} m`, `Kapacitet ulaza po HCM 7; interval sleđenja ${this.g.tf} s`] };
+    return { label: `Roundabout – ${this.sim.ringLanes === 1 ? 'single-lane' : 'two-lane'}`, lines: [`Outer radius ${this.sim.R} m`, `Entry capacity per HCM 7; follow-up headway ${this.g.tf} s`] };
   }
-  // konfliktni (kružni) tok ispred svakog ulaza [voz/h]
+  // conflicting (circulating) flow in front of each entry [veh/h]
   conflictingFlows() {
     const { aps, moves } = this.sim;
     const ang = (i) => bearingToAngle(aps[i].bearing);
-    // krug se obilazi suprotno kazaljci; tok a→b prolazi ispred ulaza i ako je i između a i b
+    // the ring is driven counter-clockwise; flow a→b passes entry i if i lies between a and b
     return aps.map((a) => {
       if (a.lanesIn === 0) return null;
       let vc = 0;
@@ -503,6 +503,6 @@ export const CONTROLLER_TYPES = {
 
 export function createController(sim, design) {
   const C = CONTROLLER_TYPES[design.type];
-  if (!C) throw new Error('Nepoznat tip raskrsnice: ' + design.type);
+  if (!C) throw new Error('Unknown intersection type: ' + design.type);
   return new C(sim, design.params || {});
 }
