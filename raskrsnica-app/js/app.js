@@ -429,3 +429,150 @@ $('#btnTemplate').addEventListener('click', () => {
     XLSX.writeFile(wb, 'brojanje-sablon.xlsx');
   } else download('brojanje-sablon.csv', '﻿' + rows.map((r) => r.join(';')).join('\n'), 'text/csv');
 });
+
+$('#btnTraffic').addEventListener('click', async () => {
+  const key = getTomTomKey();
+  const st = $('#status2');
+  if (!key) { setStatus(st, 'TomTom ključ', 'err'); openSettings(); return; }
+  const btn = $('#btnTraffic'); btn.disabled = true;
+  let n = 0;
+  const total = state.scene.approaches.filter((a) => a.lanesIn && !/^(brojanje|ruč)/.test(a.source)).length;
+  setStatus(st, 'Preuzimam brzine sa TomTom servisa…');
+  try {
+    // brojanje ima prednost: TomTom se ne primenjuje na krakove sa brojanjem
+    const keepSrc = state.scene.approaches.map((a) => /^(brojanje|ruč)/.test(a.source) ? { ...a } : null);
+    const res = await enrichWithTraffic(state.scene, state.proj, key, 'peak', () => setStatus(st, `Krak ${++n} od ${state.scene.approaches.filter((a) => a.lanesIn).length}…`), profile());
+    keepSrc.forEach((k, i) => { if (k) Object.assign(state.scene.approaches[i], { volume: k.volume, source: k.source, speed: k.speed }); });
+    const ok = res.filter((r) => r.ok).length, low = res.filter((r) => r.lowConfidence).length;
+    setStatus(st, `TomTom podaci za ${ok} od ${res.length} krakova (${new Date().toLocaleTimeString('sr-RS', { hour: '2-digit', minute: '2-digit' })}).${low ? ` ${low} sa niskom pouzdanošću.` : ''} Protok je procena iz brzine; brojanje je tačnije.`, ok ? 'ok' : 'err');
+    invalidate(); refreshData(); setView(state.view);
+  } catch (e) { setStatus(st, esc(e.message), 'err'); }
+  finally { btn.disabled = false; }
+  void total;
+});
+$('#toStep3').addEventListener('click', () => goStep(3));
+
+// ------------------------------------------------------------------ KORAK 3: crtanje rešenja iz komponenti
+// Projektant sam gradi rešenje: briše postojeće ulice, crta nove, postavlja kružni tok, semafor,
+// znakove i prelaze. Upravljanje raskrsnicom se izvodi iz postavljenih komponenti (syncKey).
+const TOOLS = {
+  select: 'Dodirnite ulicu ili centar raskrsnice da vidite i promenite podešavanja. Mapa se pomera prevlačenjem.',
+  road: 'Povucite prstom od raskrsnice ka spolja. Ulica se uvek spaja sa raskrsnicom. Za pomeranje mape izaberite „Izaberi“.',
+  roundabout: 'Prstom nacrtajte krug oko raskrsnice. Veličina kruga određuje prečnik; kratak dodir postavlja uobičajenu veličinu.',
+  signal: 'Dodirnite centar raskrsnice da postavite semafor.',
+  stop: 'Dodirnite ulicu da postavite ili skinete znak STOP.',
+  yield: 'Dodirnite ulicu da postavite ili skinete znak „Ustupi prvenstvo“.',
+  crosswalk: 'Dodirnite ulicu da dodate ili uklonite pešački prelaz.',
+  erase: 'Dodirnite ulicu da je obrišete, ili centar da uklonite semafor, kružni tok i znakove.',
+};
+const legById = (id) => state.newLegs.find((n) => n.id === id) || state.scene.approaches.find((x) => x.id === id);
+
+function setTool(t) {
+  if (lasso.active) lasso.active(true);
+  state.tool = t;
+  $$('#palette button[data-tool]').forEach((b) => { b.classList.toggle('on', b.dataset.tool === t); b.setAttribute('aria-pressed', b.dataset.tool === t); });
+  const sb = $('#palette [data-menu="signs"]'); sb.classList.toggle('on', t === 'sign'); sb.setAttribute('aria-pressed', t === 'sign');
+  const hint = $('#toolHint');
+  hint.hidden = true;
+  $('#btnEraseAll').hidden = t !== 'erase';
+  if (!$('#palette').hidden && state.view !== 'proposal') setView('proposal'); else redraw();
+  if (t === 'road') armStroke('road');
+  if (t === 'roundabout') armStroke('roundabout');
+}
+// alati koji se crtaju potezom: posle svakog poteza alat ostaje aktivan
+function armStroke(kind) {
+  if (state.tool !== kind || $('#palette').hidden) return;
+  const done = (pts) => {
+    if (kind === 'road') newLegDone(pts); else drawCircleDone(pts);
+    setTimeout(() => armStroke(kind), 0);
+  };
+  lasso(done, '', 1, { keepPanel: true, quiet: true });
+}
+$$('#palette button[data-tool]').forEach((b) => b.addEventListener('click', () => { closePops(); setTool(b.dataset.tool); }));
+
+// --- meniji: znakovi i gotova rešenja
+let signCat = 'prvenstvo';
+function closePops() { $$('.pop').forEach((p) => (p.hidden = true)); $$('#palette [data-menu]').forEach((b) => b.classList.remove('open')); }
+function openPop(which) {
+  const pop = which === 'signs' ? $('#popSigns') : $('#popSolutions');
+  const was = !pop.hidden; closePops(); if (was) return;
+  const r = $('#palette').getBoundingClientRect(), m = $('#map').getBoundingClientRect();
+  if (innerWidth > 820) { pop.style.left = (r.right - m.left + 8) + 'px'; pop.style.top = (r.top - m.top) + 'px'; }
+  else { pop.style.left = ''; pop.style.top = (r.bottom - m.top + 6) + 'px'; }
+  pop.hidden = false; $(`#palette [data-menu="${which}"]`).classList.add('open');
+  if (which === 'signs') renderSignMenu(); else renderSolutions();
+}
+$$('#palette [data-menu]').forEach((b) => b.addEventListener('click', () => openPop(b.dataset.menu)));
+document.addEventListener('keydown', (e) => { if (e.key === 'Escape') closePops(); });
+function renderSignMenu() {
+  $('#signTabs').innerHTML = SIGN_CATS.map((c) => `<button type="button" data-cat="${c.key}" class="${c.key === signCat ? 'on' : ''}" title="${c.key}" aria-label="${c.key}">${signSVG(c.ico)}</button>`).join('');
+  $$('#signTabs button').forEach((b) => b.addEventListener('click', () => { signCat = b.dataset.cat; renderSignMenu(); }));
+  $('#signGrid').innerHTML = SIGNS.filter((x) => x.cat === signCat).map((x) => `<button type="button" data-k="${x.key}" class="${state.tool === 'sign' && state.signKey === x.key ? 'on' : ''}" title="${esc(x.name)}" aria-label="${esc(x.name)}">${signSVG(x.key)}${x.fx ? '<i class="fx"></i>' : ''}</button>`).join('');
+  const nm = $('#signName'); nm.textContent = SIGN_BY_KEY[state.signKey]?.name || '';
+  $$('#signGrid button').forEach((b) => {
+    b.addEventListener('mouseenter', () => (nm.textContent = SIGN_BY_KEY[b.dataset.k].name));
+    b.addEventListener('mouseleave', () => (nm.textContent = SIGN_BY_KEY[state.signKey]?.name || ''));
+    b.addEventListener('click', () => pickSign(b.dataset.k));
+  });
+}
+function pickSign(k) {
+  state.signKey = k;
+  $('#signIco').innerHTML = signSVG(k);
+  closePops(); setTool('sign');
+  toast(SIGN_BY_KEY[k].name, 1800);
+}
+function renderSolutions() {
+  $('#typeList').innerHTML = TYPES.map((t) => `<button type="button" data-k="${t.key}" class="${state.prKey === t.key ? 'on' : ''}">${icon(t.ico)}<span>${t.name}</span></button>`).join('');
+  $$('#typeList button').forEach((b) => b.addEventListener('click', () => {
+    applyTemplate(b.dataset.k); state.sel = 'node'; closePops();
+    toast(DESIGN_LABEL[b.dataset.k], 1800);
+    changedDesign();
+  }));
+}
+$('#signIco').innerHTML = signSVG(state.signKey);
+
+// postavljanje znaka na ulicu; ponovni dodir istim znakom ga skida
+function placeSign(a, k) {
+  const s = SIGN_BY_KEY[k]; if (!s) return;
+  const fx = s.fx || {};
+  if (fx.sign) return toggleSign(a, fx.sign);
+  const list = (state.legSigns[a.id] || []).slice();
+  if (list.includes(k)) { removeLegSign(a.id, k); return; }
+  // na jednoj ulici važi samo jedno ograničenje brzine i jedan obavezan smer
+  const same = (x) => (fx.speed && SIGN_BY_KEY[x]?.fx?.speed) || (fx.only && SIGN_BY_KEY[x]?.fx?.only);
+  const next = [...list.filter((x) => !same(x)), k].slice(-5);
+  state.legSigns[a.id] = next;
+  if (k === 'priority' && state.signs[a.id]) delete state.signs[a.id];
+  if (fx.speed) return setEdit(a, { speed: fx.speed });
+  if (fx.crosswalk) { const v = legView(a); if (!v.crosswalk?.on) return setEdit(a, { crosswalk: { on: true, peds: v.crosswalk?.peds || 100 } }); }
+  changedDesign();
+}
+function removeLegSign(id, k) {
+  const list = (state.legSigns[id] || []).filter((x) => x !== k);
+  if (list.length) state.legSigns[id] = list; else delete state.legSigns[id];
+  changedDesign();
+}
+
+function redraw() {
+  if (!state.scene || anim) return;
+  canvas.set(canvas.sim, state.proj, null, { ghost: canvas.ghost, sel: state.view === 'proposal' ? state.sel : null, target: state.view === 'proposal' && ['signal', 'roundabout', 'erase'].includes(state.tool) && !$('#palette').hidden });
+}
+
+function syncKey() {
+  const c = state.prControl, p = state.prParams;
+  if (c === 'roundabout') state.prKey = p.ringLanes > 1 ? 'roundabout-2' : 'roundabout-1';
+  else if (c === 'signal') state.prKey = p.actuated ? 'signal-actuated' : 'signal-fixed';
+  else {
+    const legs = activeLegs().filter((a) => a.lanesIn > 0);
+    const signed = legs.filter((a) => state.signs[a.id]);
+    if (!signed.length) state.prKey = 'none';
+    else if (signed.length === legs.length) state.prKey = 'allstop';
+    else state.prKey = signed.some((a) => state.signs[a.id] === 'stop') ? 'priority-stop' : 'priority-yield';
+  }
+  return state.prKey;
+}
+// id-jevi krakova predloga u redosledu u kom ih simulacija numeriše
+const designIds = () => [
+  ...state.scene.approaches.filter((a) => !state.edits[a.id]?.removed).map((a) => ({ ...a, ...(state.edits[a.id] || {}) })).filter((a) => a.lanesIn + a.lanesOut > 0),
+  ...state.newLegs,
+].map((a) => a.id);
