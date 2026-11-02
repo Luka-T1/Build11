@@ -1,20 +1,20 @@
-// Realni saobraćajni podaci: TomTom Traffic Flow API (trenutna i slobodna brzina po deonici).
-// TomTom ne daje broj vozila, već brzine. Protok se procenjuje inverznom BPR funkcijom
-// (odnos trenutne i slobodne brzine -> stepen zasićenja) i tipičnim kapacitetom klase puta.
-// Za najtačnije rezultate projektant može da unese brojanje saobraćaja ručno u tabeli.
+// Real traffic data: TomTom Traffic Flow API (current and free-flow speed per segment).
+// TomTom gives speeds, not vehicle counts. Flow is estimated with an inverse BPR function
+// (current / free-flow speed -> degree of saturation) and the typical capacity of the road class.
+// For the most accurate results the designer can enter traffic counts manually.
 import { pointAt, offsetPolyline } from './geometry.js';
 import { classInfo, TIME_FACTORS, DEFAULT_PROFILE } from './scene.js';
 
 export async function fetchTomTomFlow(lat, lng, key) {
   const url = `https://api.tomtom.com/traffic/services/4/flowSegmentData/absolute/16/json?point=${lat.toFixed(6)},${lng.toFixed(6)}&unit=KMPH&openLr=false&key=${encodeURIComponent(key)}`;
   const res = await fetch(url);
-  if (res.status === 403 || res.status === 401) throw new Error('TomTom ključ nije ispravan');
-  if (!res.ok) throw new Error('TomTom greška ' + res.status);
+  if (res.status === 403 || res.status === 401) throw new Error('TomTom key is not valid');
+  if (!res.ok) throw new Error('TomTom error ' + res.status);
   const j = await res.json();
   return j.flowSegmentData;
 }
 
-// Inverzna BPR: t/t0 = 1 + 0.15·x^4  =>  x = ((v0/v − 1)/0.15)^(1/4)
+// Inverse BPR: t/t0 = 1 + 0.15·x^4  =>  x = ((v0/v − 1)/0.15)^(1/4)
 export function saturationFromSpeeds(current, free) {
   if (!current || !free) return null;
   const r = Math.min(1, current / free);
@@ -29,15 +29,15 @@ export function estimateVolume(ap, timeKey = 'peak', flow = null) {
   let base = ci.vol * ap.lanesIn * f;
   if (flow) {
     const x = saturationFromSpeeds(flow.currentSpeed, flow.freeFlowSpeed);
-    // tipičan vršni protok odgovara x ≈ 0.7; skaliranje prema izmerenom zagušenju
+    // typical peak flow corresponds to x ≈ 0.7; scale by the measured congestion
     if (x != null) base = ci.vol * ap.lanesIn * (x / 0.7);
   }
   return Math.round(base / 10) * 10;
 }
 
-// Za svaki prilaz uzima TomTom podatke na 2 tačke uzvodno (≈120 i ≈220 m od centra, na ulaznoj
-// strani) – dovoljno daleko da red ispred raskrsnice ne utiče na brzinu deonice – i koristi medijanu.
-// Izmereno trenutno stanje se dnevnim profilom svodi na osnovni (vršni) sat.
+// For each approach, takes TomTom data at 2 upstream points (≈120 and ≈220 m from the centre, on the
+// inbound side) – far enough that the queue at the junction does not affect the segment speed – and uses the median.
+// The measured current state is scaled to the base (peak) hour with the daily profile.
 export async function enrichWithTraffic(scene, proj, key, timeKey, onEach, profile = DEFAULT_PROFILE) {
   const out = [];
   const hNow = new Date().getHours();
@@ -57,7 +57,7 @@ export async function enrichWithTraffic(scene, proj, key, timeKey, onEach, profi
         const f = await fetchTomTomFlow(ll.lat, ll.lng, key);
         if (f && f.freeFlowSpeed) flows.push(f);
       }
-      if (!flows.length) throw new Error('nema podataka za deonicu');
+      if (!flows.length) throw new Error('no data for this segment');
       const good = flows.filter((f) => (f.confidence ?? 1) >= 0.5);
       const use = good.length ? good : flows;
       const med = (arr) => { const a = arr.slice().sort((x, y) => x - y); return a.length % 2 ? a[(a.length - 1) / 2] : (a[a.length / 2 - 1] + a[a.length / 2]) / 2; };
@@ -70,11 +70,11 @@ export async function enrichWithTraffic(scene, proj, key, timeKey, onEach, profi
       };
       ap.volume = Math.round(estimateVolume(ap, 'peak', flow) * toPeak / 10) * 10;
       if (flow.freeFlowSpeed) ap.speed = Math.round(Math.min(ap.speed * 1.2, Math.max(20, flow.freeFlowSpeed)));
-      ap.source = 'TomTom procena';
+      ap.source = 'TomTom estimate';
       out.push({ ap: ap.id, ok: true, lowConfidence: flow.confidence < 0.5 });
     } catch (e) {
       out.push({ ap: ap.id, ok: false, error: e.message });
-      if (/ključ/.test(e.message)) throw e;
+      if (/key/.test(e.message)) throw e;
     }
     onEach && onEach();
   }

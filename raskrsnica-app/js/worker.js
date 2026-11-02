@@ -1,4 +1,4 @@
-// Web Worker: simulacija se izvršava u pozadini da interfejs ne bi zastajao
+// Web Worker: the simulation runs in the background so the UI never stalls
 import { runReplications } from './simulation.js';
 
 self.onmessage = (e) => {

@@ -1,5 +1,5 @@
-// Preuzimanje stvarne geometrije puteva iz OpenStreetMap (Overpass API) i automatsko
-// prepoznavanje raskrsnice unutar zaokruženog područja.
+// Downloads real road geometry from OpenStreetMap (Overpass API) and automatically
+// detects the intersection inside the circled area.
 import { makeProjection, pointInPolygon, pointAt, bearingOfXY, norm180, dist, haversine } from './geometry.js';
 import { classInfo, finalizeApproach } from './scene.js';
 import { CONFIG } from './config.js';
@@ -19,7 +19,7 @@ export async function fetchOSM(polygon) {
       return await res.json();
     } catch (e) { lastErr = e; }
   }
-  throw lastErr || new Error('Overpass nedostupan');
+  throw lastErr || new Error('Overpass unavailable');
 }
 
 function parseSpeed(tag, hw) {
@@ -50,8 +50,8 @@ function lanesDir(tags, forward) {
   return lanes ? Math.max(1, Math.floor(lanes / 2)) : 1;
 }
 
-// Strelice po trakama iz OSM oznake turn:lanes ("left|through|through;right"; trake s leva na desno).
-// Vraća niz po trakama od ivice (desna traka = 0), npr. [['T','R'], ['T'], ['L']], ili null.
+// Per-lane arrows from the OSM turn:lanes tag ("left|through|through;right"; lanes left to right).
+// Returns an array of lanes from the kerb (right lane = 0), e.g. [['T','R'], ['T'], ['L']], or null.
 export function parseTurnLanes(tags, forward) {
   const ow = isOneway(tags);
   const raw = ow ? tags['turn:lanes'] : tags[forward ? 'turn:lanes:forward' : 'turn:lanes:backward'];
@@ -66,11 +66,11 @@ export function parseTurnLanes(tags, forward) {
     return parts.length ? [...new Set(parts.map(map))] : null;
   });
   if (lanes.every((l) => l === null)) return null;
-  // neoznačena traka nasleđuje susedni pravac "pravo"
+  // an unmarked lane defaults to "through"
   return lanes.map((l) => l || ['T']).reverse();
 }
 
-// Glavna funkcija: OSM podaci + poligon -> scena (raskrsnica sa prilazima)
+// Main function: OSM data + polygon -> scene (intersection with approaches)
 export function buildSceneFromOSM(osm, polygon) {
   const ways = osm.elements.filter((e) => e.type === 'way' && e.geometry);
   const ctrlNodes = osm.elements.filter((e) => e.type === 'node');
@@ -91,16 +91,16 @@ export function buildSceneFromOSM(osm, polygon) {
   const polyXY = polygon.map((p) => P0.toXY(p.lat, p.lng));
   const inside = (id) => { const c = coord.get(id); return pointInPolygon(P0.toXY(c.lat, c.lng), polyXY); };
 
-  // kandidati: čvorovi stepena >= 3 i čvorovi kružnih tokova unutar poligona
+  // candidates: nodes of degree >= 3 and roundabout nodes inside the polygon
   const cand = [];
   for (const [id, list] of adj) {
     const deg = new Set(list.map((e) => e.to)).size;
     const rb = list.some((e) => e.way.tags.junction === 'roundabout' || e.way.tags.junction === 'circular');
     if ((deg >= 3 || rb) && inside(id)) cand.push(id);
   }
-  if (!cand.length) throw new Error('U zaokruženom delu nije pronađena raskrsnica. Zaokružite širu oblast oko raskrsnice.');
+  if (!cand.length) throw new Error('No intersection found in the circled area. Circle a wider area around the intersection.');
 
-  // klasterovanje (dvostruki kolovozi, kružni tokovi)
+  // clustering (dual carriageways, roundabouts)
   const parent = new Map(cand.map((c) => [c, c]));
   const find = (x) => (parent.get(x) === x ? x : (parent.set(x, find(parent.get(x))), parent.get(x)));
   const union = (a, b) => parent.set(find(a), find(b));
@@ -126,25 +126,25 @@ export function buildSceneFromOSM(osm, polygon) {
     score -= Math.hypot(x, y) / 25;
     if (score > bestScore) { bestScore = score; best = nodes; }
   }
-  // proširi klaster kružnog toka na sve čvorove prstena
+  // extend a roundabout cluster to every node of the ring
   const S = new Set(best);
   let rbWay = null;
   for (const n of best) for (const e of adj.get(n)) {
     if (e.way.tags.junction === 'roundabout' || e.way.tags.junction === 'circular') { rbWay = e.way; e.way.nodes.forEach((id) => S.add(id)); }
   }
-  // kratke veze unutar raskrsnice (< 25 m između čvorova klastera) takođe pripadaju klasteru
+  // short links inside the intersection (< 25 m between cluster nodes) also belong to the cluster
   const center = centroid([...S].map((n) => coord.get(n)));
   const proj = makeProjection(center);
   const xy = (id) => { const c = coord.get(id); return proj.toXY(c.lat, c.lng); };
 
-  // prilazi: ivice koje izlaze iz klastera
+  // approaches: edges leaving the cluster
   const raw = [];
   for (const n of S) {
     for (const e of adj.get(n)) {
       if (S.has(e.to)) continue;
       if (e.way.tags.junction === 'roundabout') continue;
       const path = trace(n, e, adj, xy, S);
-      const fwdOut = e.forward; // smer OSM linije ide od centra ka spolja
+      const fwdOut = e.forward; // the OSM way runs from the centre outwards
       const lanesOut = lanesDir(e.way.tags, fwdOut);
       const lanesIn = lanesDir(e.way.tags, !fwdOut);
       const p40 = pointAt(path, 40);
@@ -156,7 +156,7 @@ export function buildSceneFromOSM(osm, polygon) {
       });
     }
   }
-  // spajanje dvostrukih kolovoza (isti pravac, ulaz + izlaz)
+  // merge dual carriageways (same bearing, inbound + outbound)
   raw.sort((a, b) => classInfo(b.highway).rank - classInfo(a.highway).rank);
   const merged = [];
   for (const r of raw) {
@@ -176,11 +176,11 @@ export function buildSceneFromOSM(osm, polygon) {
       return finalizeApproach({
         id: `a${i}_${a.wayId}`, name: a.name, bearing: Math.round(a.bearing), lanesIn: Math.min(a.lanesIn, 4), lanesOut: Math.min(Math.max(a.lanesOut, a.lanesIn ? 1 : 0), 4),
         speed: Math.round(a.speed), highway: a.highway, path: a.path, volume: Math.round(ci.vol * Math.max(1, a.lanesIn) * (a.lanesIn ? 1 : 0)),
-        source: 'procena (klasa puta)',
+        source: 'estimate (road class)',
         turns: a.turns && a.turns.length === Math.min(a.lanesIn, 4) ? a.turns : null,
       }, i);
     });
-  // pešački prelazi iz OSM (highway=crossing) blizu raskrsnice; broj pešaka nije poznat – procena
+  // pedestrian crossings from OSM (highway=crossing) near the junction; pedestrian volume is unknown – estimated
   for (const n of ctrlNodes) {
     if (n.tags?.highway !== 'crossing') continue;
     const [x, y] = proj.toXY(n.lat, n.lon);
@@ -189,12 +189,12 @@ export function buildSceneFromOSM(osm, polygon) {
     const b = bearingOfXY(x, y);
     const a = approaches.reduce((best, ap) => (Math.abs(norm180(ap.bearing - b)) < Math.abs(norm180((best?.bearing ?? 999) - b)) ? ap : best), null);
     if (a && Math.abs(norm180(a.bearing - b)) < 30 && !a.crosswalk) {
-      a.crosswalk = { on: true, peds: a.highway === 'residential' ? 60 : 120, signal: n.tags.crossing === 'traffic_signals', source: 'OSM (broj pešaka procenjen)' };
+      a.crosswalk = { on: true, peds: a.highway === 'residential' ? 60 : 120, signal: n.tags.crossing === 'traffic_signals', source: 'OSM (pedestrian volume estimated)' };
     }
   }
-  if (approaches.length < 3) throw new Error(`Pronađeno je samo ${approaches.length} prilaza – za analizu su potrebna najmanje 3. Zaokružite raskrsnicu preciznije.`);
+  if (approaches.length < 3) throw new Error(`Only ${approaches.length} approaches found – at least 3 are needed for the analysis. Circle the intersection more precisely.`);
 
-  // postojeći način upravljanja
+  // existing traffic control
   let existing;
   const near = (n) => haversine({ lat: n.lat, lng: n.lon }, center) < 45;
   if (rbWay) {
@@ -211,14 +211,14 @@ export function buildSceneFromOSM(osm, polygon) {
     existing = allStop ? { type: 'allstop', params: {} } : { type: 'priority', params: { stop: hasStop } };
   }
   const names = [...new Set(approaches.map((a) => a.name).filter(Boolean))];
-  return { center, approaches, existing, source: 'osm', title: names.slice(0, 2).join(' / ') || 'Raskrsnica' };
+  return { center, approaches, existing, source: 'osm', title: names.slice(0, 2).join(' / ') || 'Intersection' };
 }
 
 function centroid(pts) {
   return { lat: pts.reduce((s, p) => s + p.lat, 0) / pts.length, lng: pts.reduce((s, p) => s + p.lng, 0) / pts.length };
 }
 
-// Prati put od raskrsnice ka spolja do ~320 m (prelazeći na nastavak puta)
+// Follows the road outwards from the junction for ~320 m (continuing onto the next way)
 function trace(start, edge, adj, xy, S) {
   const path = [[0, 0], xy(start)];
   let prev = start, cur = edge.to, way = edge.way, len = dist([0, 0], xy(start));
