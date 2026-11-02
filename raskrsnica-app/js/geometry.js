@@ -1,5 +1,5 @@
-// Geometrijske pomoćne funkcije. Lokalni koordinatni sistem: metri, x = istok, y = sever,
-// koordinatni početak u centru raskrsnice.
+// Geometry helpers. Local coordinate system: metres, x = east, y = north,
+// origin at the centre of the intersection.
 
 export const DEG = Math.PI / 180;
 
@@ -20,7 +20,7 @@ export function haversine(a, b) {
   return 2 * R * Math.asin(Math.sqrt(s));
 }
 
-// Kompasni azimut (0 = sever, u smeru kazaljke) -> matematički ugao (rad, 0 = istok, suprotno kazaljci)
+// Compass bearing (0 = north, clockwise) -> math angle (rad, 0 = east, counter-clockwise)
 export const bearingToAngle = (b) => (90 - b) * DEG;
 export const angleToBearing = (a) => norm360(90 - a / DEG);
 export const norm360 = (d) => ((d % 360) + 360) % 360;
@@ -35,7 +35,7 @@ export function polylineLength(p) {
   return L;
 }
 
-// Tačka i pravac na rastojanju s duž polilinije
+// Point and heading at distance s along a polyline
 export function pointAt(p, s) {
   if (s <= 0) { const h = Math.atan2(p[1][1] - p[0][1], p[1][0] - p[0][0]); return [p[0][0] + Math.cos(h) * s, p[0][1] + Math.sin(h) * s, h]; }
   for (let i = 1; i < p.length; i++) {
@@ -50,7 +50,7 @@ export function pointAt(p, s) {
   return [...p[p.length - 1], 0];
 }
 
-// Odseca poliliniju (od centra ka spolja) tako da počinje na rastojanju `from` od centra i ima dužinu `len`
+// Trims a polyline (centre outwards) so it starts at distance `from` from the centre and has length `len`
 export function trimPolyline(p, from, len) {
   const out = [];
   const total = polylineLength(p);
@@ -60,7 +60,7 @@ export function trimPolyline(p, from, len) {
     const q = pointAt(p, from + (end - from) * i / steps);
     out.push([q[0], q[1]]);
   }
-  // ako je put prekratak, produži pravolinijski
+  // if the road is too short, extend it in a straight line
   if (end - from < len) {
     const a = out[out.length - 2], b = out[out.length - 1];
     const h = Math.atan2(b[1] - a[1], b[0] - a[0]);
@@ -70,7 +70,7 @@ export function trimPolyline(p, from, len) {
   return out;
 }
 
-// Paralelni pomeraj polilinije (pozitivno = desno u smeru crtanja)
+// Parallel offset of a polyline (positive = right of the drawing direction)
 export function offsetPolyline(p, off) {
   return p.map((pt, i) => {
     const a = p[Math.max(0, i - 1)], b = p[Math.min(p.length - 1, i + 1)];
@@ -88,7 +88,7 @@ export function bezierPolyline(p0, p1, p2, n = 12) {
   return out;
 }
 
-// Presek dve prave (tačka + pravac); vraća null ako su paralelne
+// Intersection of two lines (point + heading); returns null if parallel
 export function lineIntersect(p, hp, q, hq) {
   const d = Math.cos(hp) * Math.sin(hq) - Math.sin(hp) * Math.cos(hq);
   if (Math.abs(d) < 1e-3) return null;
@@ -110,7 +110,7 @@ export function pointInPolygon(pt, poly) {
   return inside;
 }
 
-// Uklapanje kruga u nacrtane tačke (centar = težište, poluprečnik = srednje rastojanje)
+// Fit a circle to drawn points (centre = centroid, radius = mean distance)
 export function fitCircle(pts) {
   const cx = pts.reduce((s, p) => s + p[0], 0) / pts.length;
   const cy = pts.reduce((s, p) => s + p[1], 0) / pts.length;
@@ -119,11 +119,11 @@ export function fitCircle(pts) {
 }
 
 export function compass(b) {
-  const names = ['S', 'SI', 'I', 'JI', 'J', 'JZ', 'Z', 'SZ'];
+  const names = ['N', 'NE', 'E', 'SE', 'S', 'SW', 'W', 'NW'];
   return names[Math.round(norm360(b) / 45) % 8];
 }
 
-// Determinističan generator slučajnih brojeva (ponovljivi rezultati)
+// Deterministic random number generator (repeatable results)
 export function rng(seed) {
   let a = seed >>> 0;
   return () => {
