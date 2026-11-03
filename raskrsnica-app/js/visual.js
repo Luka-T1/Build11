@@ -1,4 +1,4 @@
-// Crtanje raskrsnice, rešenja i animacije vozila preko Leaflet mape (canvas sloj u metrima).
+// Draws the intersection, the design and the vehicle animation over the Leaflet map (canvas layer in metres).
 import { pointAt } from './geometry.js';
 import { LANE_W } from './simulation.js';
 
@@ -18,7 +18,7 @@ export class MapCanvas {
     window.addEventListener('resize', () => this.draw());
   }
 
-  // ghost: postojeće stanje u pozadini predloga; sel: id izabrane ulice; target: istakni centar raskrsnice
+  // ghost: existing layout behind the proposal; sel: id of the selected street; target: highlight the junction centre
   set(sim, proj, label, opt = {}) { this.sim = sim; this.proj = proj; this.label = label; this.ghost = opt.ghost || null; this.sel = opt.sel || null; this.target = !!opt.target; this.draw(); }
   clear() { this.sim = null; this.draw(); }
 
@@ -64,7 +64,7 @@ export class MapCanvas {
     this.drawSignals(ctx, pxPerM);
   }
 
-  // zebra: bele trake paralelne sa pravcem kretanja vozila, 0,5 m široke, razmak 0,5 m
+  // zebra: white bars parallel to the traffic direction, 0.5 m wide, 0.5 m apart
   drawCrosswalks(ctx, px) {
     const s = this.sim;
     for (const a of s.aps) {
@@ -90,7 +90,7 @@ export class MapCanvas {
       const dot = (x, y) => { ctx.beginPath(); ctx.arc(x, y, r, 0, Math.PI * 2); ctx.fillStyle = '#f5f5f0'; ctx.fill(); ctx.lineWidth = r * 0.5; ctx.strokeStyle = '#222'; ctx.stroke(); };
       for (const q of c.crossing) dot(((q.start * 7.3) % 2) - 1, s.pedY(c, q, t));
       c.waiting.slice(0, 8).forEach((q, i) => dot(-1.2 + (i % 3) * 1.2, q.side ? c.y1 + 0.9 + Math.floor(i / 3) * 1.1 : c.y0 - 0.9 - Math.floor(i / 3) * 1.1));
-      // pešački signal (semafor)
+      // pedestrian signal head
       const st = s.controller.pedState?.(a.idx);
       if (st) {
         const col = st === 'walk' ? '#2fbf5b' : st === 'clear' ? '#f2c230' : '#e0443a';
@@ -102,9 +102,9 @@ export class MapCanvas {
 
   drawRoads(ctx, px) {
     const s = this.sim;
-    // površina kolovoza
+    // carriageway surface
     ctx.lineCap = 'round'; ctx.lineJoin = 'round';
-    // kolovoz se crta po trakama (ulazne, izlazne i kratke trake za skretanje), pa je širina uvek tačna
+    // the carriageway is drawn lane by lane (inbound, outbound and turn bays), so the width is always correct
     const surf = (a, extra) => {
       ctx.lineWidth = LANE_W + 0.5 + extra; ctx.lineCap = 'butt';
       for (const ln of a.lanes) line(ctx, ln.bay ? subPath(ln.path, ln.entryS - 6, ln.len + 0.5) : ln.path);
@@ -128,21 +128,21 @@ export class MapCanvas {
       circle(ctx, 0, 0, s.setback + 1); ctx.fill();
     }
     if (px < 0.8) return;
-    // oznake traka
+    // lane markings
     for (const a of s.aps) {
       ctx.setLineDash([3, 4]); ctx.strokeStyle = 'rgba(255,255,255,0.7)'; ctx.lineWidth = 0.15;
       a.lanes.forEach((ln, k) => {
         if (k === a.lanes.length - 1) return;
         const nx = a.lanes[k + 1], bay = ln.bay ? ln : nx.bay ? nx : null;
-        const q = shiftPath(ln.path, -LANE_W / 2); // granica između traka
+        const q = shiftPath(ln.path, -LANE_W / 2); // boundary between lanes
         if (bay) { ctx.setLineDash([]); ctx.lineWidth = 0.2; line(ctx, subPath(q, bay.entryS, bay.len)); ctx.setLineDash([3, 4]); ctx.lineWidth = 0.15; }
         else line(ctx, q);
       });
       ctx.setLineDash([]);
-      // središnja linija
+      // centre line
       ctx.strokeStyle = '#facc15'; ctx.lineWidth = 0.2;
       line(ctx, a.center);
-      // linija zaustavljanja
+      // stop line
       if (a.lanes.length) {
         ctx.strokeStyle = '#fff'; ctx.lineWidth = s.isRoundabout ? 0.3 : 0.5;
         if (s.isRoundabout) ctx.setLineDash([1, 1]);
@@ -152,7 +152,7 @@ export class MapCanvas {
         line(ctx, [[p1[0] - dx / L * 1.7, p1[1] - dy / L * 1.7], [p2[0] + dx / L * 1.7, p2[1] + dy / L * 1.7]]);
         ctx.setLineDash([]);
       }
-      // strelice smera po trakama (levo, pravo, desno)
+      // per-lane direction arrows (left, through, right)
       if (px > 2) {
         ctx.fillStyle = 'rgba(255,255,255,0.85)';
         a.lanes.forEach((ln, k) => {
@@ -184,7 +184,7 @@ export class MapCanvas {
 
   drawVehicles(ctx, px) {
     const s = this.sim;
-    const minLen = 3 / px; // najmanje 3 piksela
+    const minLen = 3 / px; // at least 3 pixels
     for (const v of s.vehicles) {
       const [x, y, h] = s.pose(v);
       const v0 = s.aps[v.ap].v0;
@@ -197,7 +197,7 @@ export class MapCanvas {
     }
   }
 
-  // saobraćajni znakovi na sporednim krakovima: STOP (osmougao) i "ustupi prvenstvo" (trougao)
+  // traffic signs on the minor legs: STOP (octagon) and "give way" (triangle)
   drawSigns(ctx, px) {
     const s = this.sim, ctrl = s.controller;
     if (!ctrl?.signFor) return;
@@ -244,7 +244,7 @@ export class MapCanvas {
 
 function speedColor(r) {
   r = Math.max(0, Math.min(1, r));
-  const h = r * 120; // 0 = crveno, 120 = zeleno
+  const h = r * 120; // 0 = red, 120 = green
   return `hsl(${h},85%,48%)`;
 }
 function subPath(pts, s0, s1) {
