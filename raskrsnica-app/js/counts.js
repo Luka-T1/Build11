@@ -1,23 +1,23 @@
-// Uvoz brojanja saobraćaja iz Excel/CSV tabele i izrada šablona.
+// Imports traffic counts from an Excel/CSV table and builds the template.
 //
-// Prihvata „dugačku“ tabelu: jedan red = jedan interval (sat ili 15 min) na jednom prilazu.
-//   Sat | Prilaz | Levo | Pravo | Desno | Teška % | Pešaci
-// Nazivi kolona su fleksibilni (srpski latinica/ćirilica, engleski). Prilaz se prepoznaje po
-// nazivu ulice, oznaci smera (S, SI, I, … ili sever/istok/…), ID-u ili rednom broju.
-// 15-minutni intervali se sabiraju u sat; ako sat nema sva 4 intervala, zbir se proporcionalno
-// dopunjava i daje se upozorenje.
+// Accepts a "long" table: one row = one interval (hour or 15 min) on one approach.
+//   Hour | Approach | Left | Through | Right | Heavy % | Pedestrians
+// Column names are flexible (English, Serbian Latin/Cyrillic). An approach is matched by
+// street name, direction code (N, NE, E, … or north/east/…), ID or ordinal number.
+// 15-minute intervals are summed into an hour; if an hour lacks some of the 4 intervals, the sum is
+// scaled up proportionally and a warning is given.
 import { compass } from './geometry.js';
 import { sceneForHour } from './scene.js';
 
 const COLS = {
-  hour: ['sat', 'vreme', 'interval', 'čas', 'cas', 'time', 'hour', 'период', 'сат', 'време'],
-  ap: ['prilaz', 'krak', 'smer', 'ulica', 'approach', 'leg', 'direction', 'прилаз', 'крак', 'смер'],
-  L: ['levo', 'lijevo', 'l', 'left', 'лево'],
-  T: ['pravo', 'p', 't', 'through', 'straight', 'право'],
-  R: ['desno', 'd', 'r', 'right', 'десно'],
-  total: ['ukupno', 'zbir', 'total', 'voz/h', 'vozila', 'укупно'],
-  heavy: ['teška', 'teska', 'teretna', 'teška %', 'hv', 'heavy', 'kamioni', 'тешка'],
-  peds: ['pešaci', 'pesaci', 'pešaka', 'peds', 'pedestrians', 'пешаци'],
+  hour: ['hour', 'time', 'interval', 'period', 'sat', 'vreme', 'čas', 'cas', 'период', 'сат', 'време'],
+  ap: ['approach', 'leg', 'direction', 'street', 'prilaz', 'krak', 'smer', 'ulica', 'прилаз', 'крак', 'смер'],
+  L: ['left', 'l', 'levo', 'lijevo', 'лево'],
+  T: ['through', 'straight', 't', 'thru', 'pravo', 'p', 'право'],
+  R: ['right', 'r', 'desno', 'd', 'десно'],
+  total: ['total', 'sum', 'veh/h', 'vehicles', 'ukupno', 'zbir', 'voz/h', 'vozila', 'укупно'],
+  heavy: ['heavy', 'heavy %', 'hv', 'trucks', 'teška', 'teska', 'teretna', 'teška %', 'kamioni', 'тешка'],
+  peds: ['pedestrians', 'peds', 'pešaci', 'pesaci', 'pešaka', 'пешаци'],
 };
 const norm = (s) => String(s ?? '').trim().toLowerCase().replace(/\s+/g, ' ').replace(/[%()[\]]/g, '').trim();
 
@@ -29,9 +29,9 @@ function findCol(header, keys) {
 }
 
 const DIR_ALIASES = {
-  S: ['s', 'n', 'sever', 'north', 'север', 'severni', 'sa severa'], J: ['j', 's.', 'jug', 'south', 'југ', 'južni', 'juzni', 'sa juga'],
-  I: ['i', 'e', 'istok', 'east', 'исток', 'istočni', 'istocni', 'sa istoka'], Z: ['z', 'w', 'zapad', 'west', 'запад', 'zapadni', 'sa zapada'],
-  SI: ['si', 'ne', 'severoistok'], SZ: ['sz', 'nw', 'severozapad'], JI: ['ji', 'se', 'jugoistok'], JZ: ['jz', 'sw', 'jugozapad'],
+  N: ['n', 'north', 'northbound', 'from north', 'sever', 'север', 'severni', 'sa severa'], S: ['s', 'south', 'from south', 'j', 'jug', 'југ', 'južni', 'juzni', 'sa juga'],
+  E: ['e', 'east', 'from east', 'i', 'istok', 'исток', 'istočni', 'istocni', 'sa istoka'], W: ['w', 'west', 'from west', 'z', 'zapad', 'запад', 'zapadni', 'sa zapada'],
+  NE: ['ne', 'northeast', 'north-east', 'si', 'severoistok'], NW: ['nw', 'northwest', 'north-west', 'sz', 'severozapad'], SE: ['se', 'southeast', 'south-east', 'ji', 'jugoistok'], SW: ['sw', 'southwest', 'south-west', 'jz', 'jugozapad'],
 };
 
 export function matchApproach(value, approaches) {
@@ -52,7 +52,7 @@ export function matchApproach(value, approaches) {
   return null;
 }
 
-// vraća [sat, minut] ili null; prihvata 7, "07", "7:15", "07:15-07:30", "7h", Excel razlomak dana, Date
+// returns [hour, minute] or null; accepts 7, "07", "7:15", "07:15-07:30", "7h", an Excel day fraction, Date
 export function parseTime(x) {
   if (x == null || x === '') return null;
   if (x instanceof Date) return [x.getHours(), x.getMinutes()];
@@ -75,14 +75,14 @@ const num = (x) => {
   return isFinite(v) ? v : 0;
 };
 
-// rows: niz nizova (prvi red sa nazivima kolona može biti i niže – traži se automatski)
+// rows: array of arrays (the header row may be further down – it is found automatically)
 export function parseCounts(rows, approaches) {
   const warnings = [];
   let hi = rows.findIndex((r) => Array.isArray(r) && findCol(r, COLS.hour) >= 0 && findCol(r, COLS.ap) >= 0);
-  if (hi < 0) throw new Error('U tabeli nisu pronađene kolone „Sat“ i „Prilaz“. Preuzmite šablon i popunite ga.');
+  if (hi < 0) throw new Error('Columns "Hour" and "Approach" were not found in the table. Download the template and fill it in.');
   const H = rows[hi];
   const c = Object.fromEntries(Object.entries(COLS).map(([k, keys]) => [k, findCol(H, keys)]));
-  if (c.L < 0 && c.T < 0 && c.R < 0 && c.total < 0) throw new Error('Nema kolona sa brojem vozila (Levo / Pravo / Desno ili Ukupno).');
+  if (c.L < 0 && c.T < 0 && c.R < 0 && c.total < 0) throw new Error('No vehicle count columns (Left / Through / Right or Total).');
 
   const acc = {}; // acc[h][apId] = {L,T,R,heavyVeh,peds,quarters:Set}
   const unknown = new Set();
@@ -112,17 +112,17 @@ export function parseCounts(rows, approaches) {
     slot.q.add(Math.floor(mi / 15));
     rowsUsed++;
   }
-  if (!rowsUsed) throw new Error('Nijedan red nije prepoznat. Proverite kolonu „Prilaz“ (npr. S, I, J, Z ili naziv ulice).');
-  if (unknown.size) warnings.push(`Nepoznati prilazi (preskočeni): ${[...unknown].slice(0, 5).join(', ')}.`);
+  if (!rowsUsed) throw new Error('No row was recognised. Check the "Approach" column (e.g. N, E, S, W or a street name).');
+  if (unknown.size) warnings.push(`Unknown approaches (skipped): ${[...unknown].slice(0, 5).join(', ')}.`);
 
-  // da li su podaci u 15-min intervalima? (više od jednog intervala u bar jednom satu)
+  // is the data in 15-min intervals? (more than one interval in at least one hour)
   const quarterly = Object.values(acc).some((byAp) => Object.values(byAp).some((s) => s.q.size > 1));
   const counts = {};
   for (const [h, byAp] of Object.entries(acc)) {
     counts[h] = {};
     for (const [id, s] of Object.entries(byAp)) {
       const f = quarterly && s.q.size < 4 ? 4 / s.q.size : 1;
-      if (f !== 1) warnings.push(`Sat ${h}, prilaz ${id}: samo ${s.q.size} od 4 intervala – vrednost dopunjena ×${f.toFixed(2)}.`);
+      if (f !== 1) warnings.push(`Hour ${h}, approach ${id}: only ${s.q.size} of 4 intervals – value scaled ×${f.toFixed(2)}.`);
       const out = { L: Math.round(s.L * f), T: Math.round(s.T * f), R: Math.round(s.R * f) };
       if (s.hvN > 0) out.heavy = +(s.hvVeh / s.hvN).toFixed(3);
       if (s.pedsN > 0) out.peds = Math.round(s.peds * f);
@@ -131,8 +131,8 @@ export function parseCounts(rows, approaches) {
   }
   const hours = Object.keys(counts).map(Number).sort((a, b) => a - b);
   const missing = approaches.filter((a) => a.lanesIn > 0 && !hours.some((h) => counts[h][a.id])).map((a) => compass(a.bearing));
-  if (missing.length) warnings.push(`Bez brojanja za prilaze: ${missing.join(', ')} – za njih ostaje procena.`);
-  // vršni sat = sat sa najvećim ukupnim brojem vozila
+  if (missing.length) warnings.push(`No counts for approaches: ${missing.join(', ')} – they keep the estimate.`);
+  // peak hour = the hour with the highest total vehicle count
   let peak = hours[0], best = -1;
   for (const h of hours) {
     const tot = Object.values(counts[h]).reduce((x, s) => x + s.L + s.T + s.R, 0);
@@ -141,14 +141,14 @@ export function parseCounts(rows, approaches) {
   return { counts, hours, peak, quarterly, warnings, rows: rowsUsed };
 }
 
-// Primena brojanja na scenu: vršni sat postaje osnovni, ostali sati se računaju iz brojanja
+// Applies counts to the scene: the peak hour becomes the base hour, other hours come from the counts
 export function applyCounts(scene, parsed) {
   scene.counts = parsed.counts;
   scene.baseHour = parsed.peak;
   const sh = sceneForHour(scene, parsed.peak);
   scene.approaches.forEach((a, i) => {
     const b = sh.approaches[i];
-    if (!b.source.startsWith('brojanje')) return;
+    if (!b.source.startsWith('count')) return;
     Object.assign(a, { volume: b.volume, split: b.split, heavy: b.heavy, source: b.source });
     const peds = Math.max(0, ...parsed.hours.map((h) => parsed.counts[h][a.id]?.peds || 0));
     if (peds > 0) a.crosswalk = { ...(a.crosswalk || {}), on: true, peds: parsed.counts[parsed.peak][a.id]?.peds ?? peds };
@@ -156,9 +156,9 @@ export function applyCounts(scene, parsed) {
   scene.hour = parsed.peak;
 }
 
-// Šablon: jedan red po prilazu i satu (06–20 h) – popunjava se izbrojanim vozilima
+// Template: one row per approach and hour (06–20) – filled in with counted vehicles
 export function templateRows(scene, hours = Array.from({ length: 15 }, (_, i) => i + 6)) {
-  const rows = [['Sat', 'Prilaz', 'Naziv ulice', 'Levo', 'Pravo', 'Desno', 'Teška %', 'Pešaci']];
+  const rows = [['Hour', 'Approach', 'Street name', 'Left', 'Through', 'Right', 'Heavy %', 'Pedestrians']];
   for (const h of hours) for (const a of scene.approaches) {
     if (a.lanesIn <= 0) continue;
     rows.push([`${String(h).padStart(2, '0')}:00`, compass(a.bearing), a.name || '', '', '', '', '', '']);
@@ -167,18 +167,18 @@ export function templateRows(scene, hours = Array.from({ length: 15 }, (_, i) =>
 }
 
 export const TEMPLATE_HELP = [
-  ['Uputstvo za popunjavanje'],
+  ['How to fill in'],
   [''],
-  ['Sat', 'početak intervala: 07:00 za ceo sat, ili 07:00, 07:15, 07:30, 07:45 za 15-minutne intervale (sabiraju se automatski)'],
-  ['Prilaz', 'smer sa kog vozila DOLAZE: S, SI, I, JI, J, JZ, Z, SZ (ili naziv ulice)'],
-  ['Levo / Pravo / Desno', 'broj vozila (putnička + teška) u intervalu, po pravcu kretanja'],
-  ['Teška %', 'udeo teretnih vozila i autobusa u procentima (može ostati prazno)'],
-  ['Pešaci', 'broj pešaka koji prelaze preko tog kraka u intervalu (može ostati prazno)'],
+  ['Hour', 'start of the interval: 07:00 for a whole hour, or 07:00, 07:15, 07:30, 07:45 for 15-minute intervals (summed automatically)'],
+  ['Approach', 'direction vehicles ARRIVE from: N, NE, E, SE, S, SW, W, NW (or the street name)'],
+  ['Left / Through / Right', 'number of vehicles (cars + heavy) in the interval, per movement'],
+  ['Heavy %', 'share of trucks and buses in percent (may be left empty)'],
+  ['Pedestrians', 'number of pedestrians crossing that leg in the interval (may be left empty)'],
   [''],
-  ['Ako imate samo ukupan broj vozila po prilazu, dodajte kolonu „Ukupno“ – raspodela levo/pravo/desno se tada uzima iz aplikacije.'],
+  ['If you only have the total vehicles per approach, add a "Total" column – the left/through/right split is then taken from the app.'],
 ];
 
-// CSV sa ; , ili tabom (Excel u Srbiji obično koristi ;)
+// CSV with ; , or tab (European Excel usually uses ;)
 export function parseCSV(text) {
   text = text.replace(/^﻿/, '');
   const first = text.split(/\r?\n/).find((l) => l.trim()) || '';
