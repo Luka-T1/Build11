@@ -1,32 +1,32 @@
-// Saveti za početnike: proverava ulazne podatke i predloženo rešenje po priznatim
-// smernicama i objašnjava šta bi trebalo proveriti. Svaki savet navodi izvor.
+// Guidance for beginners: checks the input data and the proposed design against recognised
+// guidelines and explains what should be checked. Every tip cites its source.
 import { compass } from './geometry.js';
 
-// lvl: 'warn' – verovatan problem, 'tip' – preporuka, 'info' – napomena o podacima
+// lvl: 'warn' – likely problem, 'tip' – recommendation, 'info' – note about the data
 export function adviseDesign(sim, analyticCaps, scene) {
   const out = [];
   const { aps, moves, design } = sim;
   const type = design.type, p = design.params || {};
   const name = (a) => `${compass(a.bearing)}${a.name ? ` (${a.name})` : ''}`;
 
-  // 1) pouzdanost podataka
-  const est = scene.approaches.filter((a) => a.lanesIn > 0 && /^procena/.test(a.source));
+  // 1) data reliability
+  const est = scene.approaches.filter((a) => a.lanesIn > 0 && /^estimate/.test(a.source));
   const tt = scene.approaches.filter((a) => a.lanesIn > 0 && /TomTom/.test(a.source));
-  if (est.length) out.push({ lvl: 'info', t: 'Protoci su procenjeni', d: `Za ${est.map(name).join(', ')} protok je procenjen iz klase puta. Rezultati su orijentacioni – za projekat uvezite brojanje saobraćaja (Excel).` });
-  else if (tt.length) out.push({ lvl: 'info', t: 'Protoci su procenjeni iz brzina', d: 'TomTom meri brzine, ne broj vozila. Protok je izveden iz odnosa trenutne i slobodne brzine. Za projekat uvezite brojanje.' });
+  if (est.length) out.push({ lvl: 'info', t: 'Flows are estimated', d: `For ${est.map(name).join(', ')} the flow is estimated from the road class. Results are indicative – import a traffic count (Excel) for a real project.` });
+  else if (tt.length) out.push({ lvl: 'info', t: 'Flows are estimated from speeds', d: 'TomTom measures speeds, not vehicle counts. Flow is derived from the ratio of current to free-flow speed. Import a count for a real project.' });
 
-  // 2) kapacitet po prilazu (analitički, HCM)
+  // 2) capacity per approach (analytical, HCM)
   aps.forEach((a, i) => {
     const c = analyticCaps[i];
     if (!c || a.lanesIn === 0) return;
     const vc = a.volEff / c;
-    if (vc > 1) out.push({ lvl: 'warn', t: `Prilaz ${name(a)} je preopterećen`, d: `Odnos protoka i kapaciteta v/c = ${vc.toFixed(2)}. Red će rasti bez kraja. Dodajte traku, promenite upravljanje ili preusmerite deo saobraćaja.` });
-    else if (vc > 0.85) out.push({ lvl: 'tip', t: `Prilaz ${name(a)} je blizu kapaciteta`, d: `v/c = ${vc.toFixed(2)}. Iznad 0,85 kašnjenje naglo raste i mala promena saobraćaja pravi velike redove.` });
+    if (vc > 1) out.push({ lvl: 'warn', t: `Approach ${name(a)} is over capacity`, d: `Volume-to-capacity ratio v/c = ${vc.toFixed(2)}. The queue will grow without limit. Add a lane, change the control or divert part of the traffic.` });
+    else if (vc > 0.85) out.push({ lvl: 'tip', t: `Approach ${name(a)} is near capacity`, d: `v/c = ${vc.toFixed(2)}. Above 0.85 delay rises sharply and a small change in traffic causes long queues.` });
   });
 
-  // 3) pravila po tipu rešenja
+  // 3) rules per design type
   const major2 = () => {
-    // dva najopterećenija suprotna prilaza = glavni put
+    // the two busiest approaches = the major road
     const sorted = aps.filter((a) => a.lanesIn > 0).slice().sort((x, y) => y.volume - x.volume);
     return sorted;
   };
@@ -35,9 +35,9 @@ export function adviseDesign(sim, analyticCaps, scene) {
     const maj = (s[0]?.volume || 0) + (s[1]?.volume || 0), minor = s[2]?.volume || 0;
     const multi = Math.max(...aps.map((a) => a.lanesIn)) >= 2;
     const [mReq, nReq] = multi ? [600, 200] : [500, 150];
-    if (maj < mReq * 0.7 || minor < nReq * 0.7) out.push({ lvl: 'tip', t: 'Semafor možda nije opravdan', d: `Po kriterijumu MUTCD 4C.02 (uslov 1A) semafor je opravdan kada glavni put ima bar ${mReq} voz/h i sporedni bar ${nReq} voz/h, tokom 8 sati dnevno. Ovde je glavni ${Math.round(maj)}, sporedni ${Math.round(minor)} voz/h u analiziranom satu. Pri malom saobraćaju semafor obično povećava kašnjenje.` });
+    if (maj < mReq * 0.7 || minor < nReq * 0.7) out.push({ lvl: 'tip', t: 'A signal may not be warranted', d: `Under MUTCD 4C.02 (Condition 1A) a signal is warranted when the major road carries at least ${mReq} veh/h and the minor road at least ${nReq} veh/h for 8 hours a day. Here the major road has ${Math.round(maj)} and the minor ${Math.round(minor)} veh/h in the analysed hour. With light traffic a signal usually increases delay.` });
     if ((p.phasing || 'two') !== 'protLeft' && !p.leftBay) {
-      // levo uz propuštanje iz trake koju dele i vozila pravo: jedno vozilo koje čeka blokira celu traku
+      // permitted left from a lane shared with through traffic: one waiting vehicle blocks the whole lane
       for (const a of aps) {
         if (!a.lanesIn || !a.laneTurns) continue;
         const shared = a.laneTurns.some((t) => t.includes('L') && t.includes('T'));
@@ -45,7 +45,7 @@ export function adviseDesign(sim, analyticCaps, scene) {
         if (!shared || !left || left.volume < 30) continue;
         const opp = Object.values(moves).filter((o) => o.move !== 'L' && sim.conflicts[left.key]?.has(o.key) && Math.abs(((aps[o.from].bearing - a.bearing + 540) % 360) - 180) > 135);
         const oppVol = opp.reduce((x, o) => x + o.volume, 0);
-        if (oppVol > 300) { out.push({ lvl: 'warn', t: `Levo sa ${name(a)} blokira traku za pravo`, d: `Vozilo koje čeka da skrene levo (${Math.round(left.volume)} voz/h) zaustavlja i vozila pravo iza sebe, jer suprotni tok (${Math.round(oppVol)} voz/h) retko daje prazninu. Uključite „Posebna traka za levo skretanje“ ili zaštićeno levo (HCM: „de facto“ leva traka).` }); break; }
+        if (oppVol > 300) { out.push({ lvl: 'warn', t: `Left from ${name(a)} blocks the through lane`, d: `A vehicle waiting to turn left (${Math.round(left.volume)} veh/h) also stops the through vehicles behind it, because the opposing flow (${Math.round(oppVol)} veh/h) rarely leaves a gap. Add a left-turn lane or a protected left (HCM: "de facto" left lane).` }); break; }
       }
     }
     if ((p.phasing || 'two') === 'two') {
@@ -56,7 +56,7 @@ export function adviseDesign(sim, analyticCaps, scene) {
         const oppLanes = Math.max(1, ...opp.map((o) => aps[o.from].allowed.T.length));
         const lim = oppLanes === 1 ? 50000 : oppLanes === 2 ? 90000 : 110000;
         if (m.volume * oppVol > lim || m.volume > 240) {
-          out.push({ lvl: 'tip', t: `Levo skretanje sa ${name(aps[m.from])} treba zaštititi`, d: `Levo ${Math.round(m.volume)} voz/h × suprotni tok ${Math.round(oppVol)} voz/h = ${Math.round(m.volume * oppVol).toLocaleString('sr-RS')} (granica ${lim.toLocaleString('sr-RS')}, ITE/FHWA smernice). Izaberite fazni plan „4 faze (zaštićeno levo)“ i posebnu traku za levo.` });
+          out.push({ lvl: 'tip', t: `Left turn from ${name(aps[m.from])} should be protected`, d: `Left ${Math.round(m.volume)} veh/h × opposing flow ${Math.round(oppVol)} veh/h = ${Math.round(m.volume * oppVol).toLocaleString('en-US')} (limit ${lim.toLocaleString('en-US')}, ITE/FHWA guidance). Choose the "4 phases (protected left)" plan and a dedicated left-turn lane.` });
           break;
         }
       }
@@ -64,53 +64,53 @@ export function adviseDesign(sim, analyticCaps, scene) {
   }
   if (type === 'roundabout') {
     const D = 2 * (p.radius || 16), lanes = p.ringLanes || 1;
-    if (lanes === 1 && D < 27) out.push({ lvl: 'tip', t: 'Ovo je mini kružni tok', d: `Upisani prečnik ${D} m. Po FHWA (NCHRP 672) mini kružni tok ima 14–27 m i centralno ostrvo mora biti prelazno za kamione i autobuse.` });
-    if (lanes === 1 && D > 55) out.push({ lvl: 'tip', t: 'Prečnik je veliki za jednu traku', d: `Upisani prečnik ${D} m. Za jednotračni kružni tok uobičajeno je 27–55 m (FHWA). Veći prečnik podiže brzinu u kružnom toku.` });
-    if (lanes === 2 && D < 46) out.push({ lvl: 'warn', t: 'Prečnik je mali za dve trake', d: `Upisani prečnik ${D} m. Dvotračni kružni tok obično ima 46–67 m (FHWA, NCHRP 672), inače kamioni ne mogu da prođu u svojoj traci.` });
+    if (lanes === 1 && D < 27) out.push({ lvl: 'tip', t: 'This is a mini-roundabout', d: `Inscribed diameter ${D} m. Per FHWA (NCHRP 672) a mini-roundabout is 14–27 m and its central island must be traversable by trucks and buses.` });
+    if (lanes === 1 && D > 55) out.push({ lvl: 'tip', t: 'Diameter is large for one lane', d: `Inscribed diameter ${D} m. A single-lane roundabout is usually 27–55 m (FHWA). A larger diameter raises circulating speed.` });
+    if (lanes === 2 && D < 46) out.push({ lvl: 'warn', t: 'Diameter is small for two lanes', d: `Inscribed diameter ${D} m. A two-lane roundabout is usually 46–67 m (FHWA, NCHRP 672); otherwise trucks cannot stay in their lane.` });
     const tot = aps.reduce((x, a) => x + (a.lanesIn > 0 ? a.volEff : 0), 0);
-    if (lanes === 1 && tot > 2500) out.push({ lvl: 'tip', t: 'Mnogo saobraćaja za jednotračni kružni tok', d: `Ukupno ${Math.round(tot)} voz/h ulazi u raskrsnicu. Jednotračni kružni tok obično dobro radi do oko 2.000–2.500 voz/h; razmotrite dve trake.` });
+    if (lanes === 1 && tot > 2500) out.push({ lvl: 'tip', t: 'Heavy traffic for a single-lane roundabout', d: `A total of ${Math.round(tot)} veh/h enters the intersection. A single-lane roundabout usually works well up to about 2,000–2,500 veh/h; consider two lanes.` });
   }
   if (type === 'allstop') {
     const tot = aps.reduce((x, a) => x + a.volume, 0);
-    if (tot > 1800) out.push({ lvl: 'warn', t: 'Previše saobraćaja za STOP na svim prilazima', d: `Ukupno ${Math.round(tot)} voz/h. Kapacitet ovakve raskrsnice je oko 1.600–1.800 voz/h ukupno (HCM 7, pogl. 21).` });
+    if (tot > 1800) out.push({ lvl: 'warn', t: 'Too much traffic for an all-way STOP', d: `A total of ${Math.round(tot)} veh/h. The capacity of this type of intersection is about 1,600–1,800 veh/h in total (HCM 7, ch. 21).` });
   }
   if (type === 'priority') {
     const minorAps = aps.filter((a) => a.lanesIn > 0 && !sim.controller.major.has(a.idx));
     const majorVol = aps.filter((a) => sim.controller.major.has(a.idx)).reduce((x, a) => x + a.volume, 0);
-    if (majorVol > 1500 && minorAps.some((a) => a.split.L > 0 && a.volume > 100)) out.push({ lvl: 'tip', t: 'Levo sa sporednog preko jakog glavnog toka', d: `Glavni put nosi ${Math.round(majorVol)} voz/h. Levo skretanje sa sporednog puta tada retko nalazi dovoljnu prazninu (kritični interval 7,1 s, HCM 7). Razmotrite kružni tok ili semafor.` });
+    if (majorVol > 1500 && minorAps.some((a) => a.split.L > 0 && a.volume > 100)) out.push({ lvl: 'tip', t: 'Minor-road left across a heavy major flow', d: `The major road carries ${Math.round(majorVol)} veh/h. A left turn from the minor road then rarely finds a big enough gap (critical headway 7.1 s, HCM 7). Consider a roundabout or a signal.` });
   }
 
-  // 4) pešaci
+  // 4) pedestrians
   for (const a of aps) {
     if (!a.cw) continue;
     const lanesCross = a.lanesIn + a.lanesOut;
-    if (type !== 'signal' && lanesCross >= 4) out.push({ lvl: 'warn', t: `Prelaz preko ${lanesCross} trake bez semafora (${name(a)})`, d: 'Na prelazu preko više traka u istom smeru vozilo u jednoj traci zaklanja pešaka vozaču u susednoj („višestruka pretnja“). Razmotrite semafor, pešačko ostrvo ili smanjenje broja traka (FHWA STEP).' });
-    if (type !== 'signal' && a.cw.peds > 400) out.push({ lvl: 'tip', t: `Mnogo pešaka na prelazu ${name(a)}`, d: `${a.cw.peds} pešaka/h na zebri stalno zaustavlja vozila. Razmotrite pešački semafor.` });
+    if (type !== 'signal' && lanesCross >= 4) out.push({ lvl: 'warn', t: `Unsignalised crossing over ${lanesCross} lanes (${name(a)})`, d: 'On a crossing over several lanes in the same direction, a vehicle in one lane hides the pedestrian from the driver in the next ("multiple threat"). Consider a signal, a refuge island or fewer lanes (FHWA STEP).' });
+    if (type !== 'signal' && a.cw.peds > 400) out.push({ lvl: 'tip', t: `Many pedestrians on crossing ${name(a)}`, d: `${a.cw.peds} ped/h on a zebra crossing keep stopping traffic. Consider a pedestrian signal.` });
   }
-  if (sim.banned.length) out.push({ lvl: 'info', t: 'Neki pokreti su zabranjeni strelicama', d: sim.banned.map((b) => `${name(aps[b.from])}: ${b.move === 'L' ? 'levo' : b.move === 'R' ? 'desno' : 'pravo'} (${Math.round(b.volume)} voz/h)`).join('; ') + '. Ova vozila u simulaciji nisu uključena – u stvarnosti će tražiti drugi put.' });
+  if (sim.banned.length) out.push({ lvl: 'info', t: 'Some movements are banned by arrows', d: sim.banned.map((b) => `${name(aps[b.from])}: ${b.move === 'L' ? 'left' : b.move === 'R' ? 'right' : 'through'} (${Math.round(b.volume)} veh/h)`).join('; ') + '. These vehicles are left out of the simulation – in reality they will look for another route.' });
   return out;
 }
 
 export const GLOSSARY = [
-  ['Nivo usluge (LOS)', 'Ocena rada raskrsnice od A (bez čekanja) do F (zagušenje), prema prosečnom kašnjenju vozila. Granice po HCM 7: semafor 10/20/35/55/80 s, ostale raskrsnice 10/15/25/35/50 s. Ako je v/c veće od 1, ocena je F bez obzira na kašnjenje.'],
-  ['Kontrolno kašnjenje', 'Koliko sekundi vozilo izgubi zbog raskrsnice: usporavanje, čekanje u redu, zaustavljanje i ponovno ubrzanje, u poređenju sa vožnjom bez raskrsnice.'],
-  ['Protok (voz/h)', 'Broj vozila koja dođu na prilaz za jedan sat. Najtačnije se dobija brojanjem; aplikacija ga inače procenjuje.'],
-  ['Kapacitet', 'Najveći broj vozila koja prilaz može da propusti za sat vremena pri datom upravljanju.'],
-  ['v/c', 'Odnos protoka i kapaciteta. Do 0,85 raskrsnica radi stabilno, 0,85–1,0 blizu je granice, preko 1,0 red raste bez kraja.'],
-  ['Vršni sat', 'Sat u danu sa najviše saobraćaja (obično 7–9 h ili 15–18 h). Raskrsnica se projektuje za njega.'],
-  ['Dnevni profil', 'Kako se saobraćaj menja tokom dana, u odnosu na vršni sat. Koristi se kada nema brojanja za svaki sat.'],
-  ['Teška vozila', 'Kamioni i autobusi. Sporije ubrzavaju i zauzimaju više prostora, pa smanjuju kapacitet.'],
-  ['Ciklus', 'Vreme za koje semafor prođe kroz sve faze i vrati se na početak (obično 40–120 s).'],
-  ['Faza', 'Deo ciklusa u kome određeni pokreti imaju zeleno u isto vreme.'],
-  ['Webster', 'Metoda za proračun optimalnog ciklusa: C = (1,5·L + 5) / (1 − Y), gde je L izgubljeno vreme, a Y zbir kritičnih odnosa protoka i zasićenog toka.'],
-  ['Zasićeni tok', 'Koliko vozila prođe kroz jednu traku za sat neprekidnog zelenog. Gradski uslovi: oko 1.750–1.900 voz/h.'],
-  ['Dozvoljeno levo', 'Levo skretanje na zeleno, uz propuštanje vozila iz suprotnog smera.'],
-  ['Zaštićeno levo', 'Levo skretanje u posebnoj fazi kada suprotni smer ima crveno. Sigurnije, ali produžava ciklus.'],
-  ['Dopunska zelena strelica', 'Zelena strelica za desno uz crveno svetlo: vozač sme da skrene desno, ali mora da propusti sva vozila i pešake.'],
-  ['Isključiva pešačka faza', 'Faza u kojoj sva vozila stoje, a pešaci prelaze na svim prelazima istovremeno.'],
-  ['Kritični interval (tc)', 'Najkraća praznina u glavnom toku koju vozač sa sporednog puta prihvata da bi ušao. HCM 7: levo sa glavnog 4,1 s, desno sa sporednog 6,2 s, pravo 6,5 s, levo 7,1 s.'],
-  ['Interval sleđenja (tf)', 'Vreme između dva vozila iz istog reda koja koriste istu prazninu.'],
-  ['Upisani prečnik', 'Prečnik kružnog toka meren do spoljne ivice kolovoza. Jedna traka 27–55 m, dve trake 46–67 m (FHWA).'],
-  ['Red 95%', 'Dužina reda koja nije premašena u 95% vremena. Koristi se za dužinu trake za skretanje.'],
-  ['Mikrosimulacija', 'Svako vozilo se modeluje posebno: ubrzava, koči i bira prazninu kao pravi vozač. Rezultat se ponavlja više puta sa različitim slučajnim dolascima.'],
+  ['Level of service (LOS)', 'A grade for how the intersection performs, from A (no waiting) to F (congestion), based on average vehicle delay. HCM 7 thresholds: signals 10/20/35/55/80 s, other intersections 10/15/25/35/50 s. If v/c exceeds 1, the grade is F regardless of delay.'],
+  ['Control delay', 'How many seconds a vehicle loses because of the intersection: slowing down, queueing, stopping and accelerating again, compared with driving through without it.'],
+  ['Flow (veh/h)', 'Number of vehicles arriving on an approach in one hour. A count is the most accurate source; otherwise the app estimates it.'],
+  ['Capacity', 'The largest number of vehicles an approach can discharge in an hour under the given control.'],
+  ['v/c', 'Volume-to-capacity ratio. Up to 0.85 the intersection is stable, 0.85–1.0 is near the limit, above 1.0 the queue grows without limit.'],
+  ['Peak hour', 'The hour of the day with the most traffic (usually 7–9 or 15–18). The intersection is designed for it.'],
+  ['Daily profile', 'How traffic changes through the day relative to the peak hour. Used when there is no count for every hour.'],
+  ['Heavy vehicles', 'Trucks and buses. They accelerate more slowly and take more space, so they reduce capacity.'],
+  ['Cycle', 'The time a signal takes to run through all phases and return to the start (usually 40–120 s).'],
+  ['Phase', 'The part of the cycle in which certain movements have green at the same time.'],
+  ['Webster', 'A method for the optimal cycle length: C = (1.5·L + 5) / (1 − Y), where L is lost time and Y is the sum of critical flow ratios.'],
+  ['Saturation flow', 'How many vehicles pass through one lane in an hour of continuous green. Urban conditions: about 1,750–1,900 veh/h.'],
+  ['Permitted left', 'A left turn on green, yielding to oncoming traffic.'],
+  ['Protected left', 'A left turn in its own phase while opposing traffic has red. Safer, but lengthens the cycle.'],
+  ['Supplementary green arrow', 'A green right-turn arrow shown with the red light: the driver may turn right but must yield to all vehicles and pedestrians.'],
+  ['Exclusive pedestrian phase', 'A phase in which all vehicles stop and pedestrians cross on every crossing at once.'],
+  ['Critical headway (tc)', 'The shortest gap in the major flow that a minor-road driver accepts to enter. HCM 7: major left 4.1 s, minor right 6.2 s, through 6.5 s, left 7.1 s.'],
+  ['Follow-up headway (tf)', 'The time between two vehicles from the same queue that use the same gap.'],
+  ['Inscribed diameter', 'Roundabout diameter measured to the outer edge of the carriageway. One lane 27–55 m, two lanes 46–67 m (FHWA).'],
+  ['95th percentile queue', 'The queue length not exceeded 95% of the time. Used to size turn lanes.'],
+  ['Microsimulation', 'Every vehicle is modelled individually: it accelerates, brakes and picks a gap like a real driver. The run is repeated several times with different random arrivals.'],
 ];
