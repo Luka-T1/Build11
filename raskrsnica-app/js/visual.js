@@ -163,3 +163,123 @@ export class MapCanvas {
       }
     }
   }
+
+  drawQueues(ctx) {
+    const s = this.sim;
+    if (!s.t) return;
+    for (const a of s.aps) {
+      for (const ln of a.lanes) {
+        let back = null;
+        for (const v of ln.vehicles) if (v.v < 1.5) back = v;
+        if (!back) continue;
+        const from = Math.max(0, back.s - back.len);
+        const pts = [];
+        for (let x = from; x <= ln.len; x += 5) { const p = pointAt(ln.path, x); pts.push([p[0], p[1]]); }
+        pts.push(ln.path[ln.path.length - 1]);
+        ctx.strokeStyle = 'rgba(239,68,68,0.35)'; ctx.lineWidth = LANE_W * 0.95; ctx.lineCap = 'butt';
+        line(ctx, pts);
+      }
+    }
+  }
+
+  drawVehicles(ctx, px) {
+    const s = this.sim;
+    const minLen = 3 / px; // najmanje 3 piksela
+    for (const v of s.vehicles) {
+      const [x, y, h] = s.pose(v);
+      const v0 = s.aps[v.ap].v0;
+      ctx.save();
+      ctx.translate(x, y); ctx.rotate(h);
+      ctx.fillStyle = speedColor(v.v / v0);
+      const L = Math.max(v.len, minLen), W = Math.max(v.truck ? 2.5 : 1.9, minLen * 0.6);
+      ctx.fillRect(-L, -W / 2, L, W);
+      ctx.restore();
+    }
+  }
+
+  // saobraćajni znakovi na sporednim krakovima: STOP (osmougao) i "ustupi prvenstvo" (trougao)
+  drawSigns(ctx, px) {
+    const s = this.sim, ctrl = s.controller;
+    if (!ctrl?.signFor) return;
+    const r = Math.max(1.6, 9 / px);
+    for (const a of s.aps) {
+      if (!a.lanes.length) continue;
+      const sign = ctrl.signFor(a.idx);
+      if (!sign) continue;
+      const first = a.lanes[0].path;
+      const p = pointAt(first, a.lanes[0].len - 2);
+      const nx = Math.cos(p[2] - Math.PI / 2), ny = Math.sin(p[2] - Math.PI / 2);
+      const cx = p[0] + nx * (LANE_W / 2 + r + 0.6), cy = p[1] + ny * (LANE_W / 2 + r + 0.6);
+      ctx.save(); ctx.translate(cx, cy);
+      ctx.beginPath();
+      if (sign === 'stop') { for (let k = 0; k < 8; k++) { const t = Math.PI / 8 + k * Math.PI / 4; ctx.lineTo(Math.cos(t) * r, Math.sin(t) * r); } }
+      else { ctx.rotate(p[2] + Math.PI / 2); ctx.moveTo(0, r); ctx.lineTo(-r * 0.95, -r * 0.65); ctx.lineTo(r * 0.95, -r * 0.65); }
+      ctx.closePath();
+      ctx.fillStyle = sign === 'stop' ? '#c62828' : '#ffffff'; ctx.fill();
+      ctx.lineWidth = r * 0.18; ctx.strokeStyle = sign === 'stop' ? '#ffffff' : '#c62828'; ctx.stroke();
+      ctx.restore();
+    }
+  }
+
+  drawSignals(ctx, px) {
+    const s = this.sim;
+    const ctrl = s.controller;
+    if (!ctrl || !ctrl.signalState) return;
+    const r = Math.max(0.9, 4 / px);
+    for (const a of s.aps) {
+      const st = ctrl.signalState(a.idx);
+      if (!st || !a.lanes.length) continue;
+      const last = a.lanes[a.lanes.length - 1].path;
+      const p = pointAt(last, last.length ? a.lanes[a.lanes.length - 1].len + 1.5 : 0);
+      const order = ['L', 'T', 'R'].filter((m) => st[m]);
+      const nx = Math.cos(p[2] + Math.PI / 2), ny = Math.sin(p[2] + Math.PI / 2);
+      order.forEach((m, i) => {
+        const cx = p[0] - nx * i * r * 2.6, cy = p[1] - ny * i * r * 2.6;
+        ctx.fillStyle = '#111'; circle(ctx, cx, cy, r * 1.35); ctx.fill();
+        ctx.fillStyle = SIG[st[m]]; circle(ctx, cx, cy, r); ctx.fill();
+      });
+    }
+  }
+}
+
+function speedColor(r) {
+  r = Math.max(0, Math.min(1, r));
+  const h = r * 120; // 0 = crveno, 120 = zeleno
+  return `hsl(${h},85%,48%)`;
+}
+function subPath(pts, s0, s1) {
+  const out = []; let acc = 0;
+  for (let i = 1; i < pts.length; i++) {
+    const [ax, ay] = pts[i - 1], [bx, by] = pts[i], L = Math.hypot(bx - ax, by - ay);
+    const a = Math.max(s0, acc), b = Math.min(s1, acc + L);
+    if (b > a && L > 0) {
+      const f0 = (a - acc) / L, f1 = (b - acc) / L;
+      if (!out.length) out.push([ax + (bx - ax) * f0, ay + (by - ay) * f0]);
+      out.push([ax + (bx - ax) * f1, ay + (by - ay) * f1]);
+    }
+    acc += L;
+  }
+  return out;
+}
+function line(ctx, pts) { ctx.beginPath(); pts.forEach((p, i) => (i ? ctx.lineTo(p[0], p[1]) : ctx.moveTo(p[0], p[1]))); ctx.stroke(); }
+function circle(ctx, x, y, r) { ctx.beginPath(); ctx.arc(x, y, r, 0, Math.PI * 2); }
+function shiftPath(p, off) {
+  return p.map((pt, i) => {
+    const a = p[Math.max(0, i - 1)], b = p[Math.min(p.length - 1, i + 1)];
+    const h = Math.atan2(b[1] - a[1], b[0] - a[0]);
+    return [pt[0] + Math.sin(h) * off, pt[1] - Math.cos(h) * off];
+  });
+}
+function arrow(ctx, x, y, h, moves) {
+  ctx.save(); ctx.translate(x, y); ctx.rotate(h);
+  ctx.strokeStyle = 'rgba(255,255,255,0.85)'; ctx.lineWidth = 0.25;
+  ctx.beginPath(); ctx.moveTo(-2.5, 0); ctx.lineTo(0, 0); ctx.stroke();
+  for (const m of moves) {
+    const ang = m === 'L' ? Math.PI / 2 : m === 'R' ? -Math.PI / 2 : 0;
+    ctx.save(); ctx.rotate(ang * 0.8);
+    ctx.beginPath(); ctx.moveTo(0, 0); ctx.lineTo(1.6, 0); ctx.stroke();
+    ctx.beginPath(); ctx.moveTo(2.2, 0); ctx.lineTo(1.3, 0.55); ctx.lineTo(1.3, -0.55); ctx.closePath(); ctx.fill();
+    ctx.restore();
+  }
+  ctx.restore();
+}
