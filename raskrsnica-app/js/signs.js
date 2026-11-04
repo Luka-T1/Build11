@@ -1,5 +1,5 @@
-// Katalog saobraćajnih znakova (oblici i boje po Pravilniku o saobraćajnoj signalizaciji).
-// Svaki znak se crta kao SVG. Polje fx opisuje uticaj na simulaciju; znakovi bez fx su samo prikaz.
+// Traffic sign catalogue (shapes and colours per the Serbian road signs regulation, Vienna Convention style).
+// Every sign is drawn as SVG. The fx field describes the effect on the simulation; signs without fx are display only.
 const RED = '#c8102e', BLUE = '#1f5fbf', YEL = '#f6c500', BLK = '#161616', WHT = '#ffffff', GRN = '#1b7a3e';
 
 const S = (d, c, w = 9) => `<path d="${d}" fill="none" stroke="${c}" stroke-width="${w}" stroke-linecap="round" stroke-linejoin="round"/>`;
@@ -8,7 +8,7 @@ const C = (x, y, r, c) => `<circle cx="${x}" cy="${y}" r="${r}" fill="${c}"/>`;
 const T = (t, c, size = 40, y = 64) => `<text x="50" y="${y}" font-size="${size}" font-weight="700" text-anchor="middle" font-family="Arial,Helvetica,sans-serif" fill="${c}">${t}</text>`;
 const mir = (g) => `<g transform="translate(100 0) scale(-1 1)">${g}</g>`;
 
-// piktogrami u polju 100×100
+// pictograms in a 100×100 box
 const G = {
   up: (c) => S('M50 88V32', c, 11) + F('M28 40L50 10L72 40Z', c),
   left: (c) => S('M60 90V54q0-16-16-16H36', c, 11) + F('M38 18L12 38L38 58Z', c),
@@ -68,7 +68,7 @@ const G = {
   house: (c) => F('M10 50L34 28l24 22v34H10z', c) + `<g transform="translate(44 18) scale(.6)">${G.ped(c)}</g>`,
 };
 
-// oblici znakova
+// sign shapes
 const tri = (g) => `<path d="M50 6L95 88H5Z" fill="${WHT}" stroke="${RED}" stroke-width="9" stroke-linejoin="round"/><g transform="translate(50 62) scale(.43) translate(-50 -50)">${g}</g>`;
 const ring = (g, slash) => `<circle cx="50" cy="50" r="43" fill="${WHT}" stroke="${RED}" stroke-width="11"/><g transform="translate(50 50) scale(.6) translate(-50 -50)">${g}</g>${slash ? `<path d="M23 23L77 77" stroke="${RED}" stroke-width="9"/>` : ''}`;
 const ringT = (t, size = 38) => `<circle cx="50" cy="50" r="43" fill="${WHT}" stroke="${RED}" stroke-width="11"/>${T(t, BLK, size, 50 + size * 0.36)}`;
@@ -78,99 +78,99 @@ const sq = (g, bg = BLUE, s = 0.7) => `<rect x="5" y="5" width="90" height="90" 
 const sqPanel = (g) => `<rect x="5" y="5" width="90" height="90" rx="8" fill="${BLUE}"/><rect x="16" y="16" width="68" height="68" rx="3" fill="${WHT}"/><g transform="translate(50 50) scale(.56) translate(-50 -50)">${g}</g>`;
 const dims = (t, vertical) => ringT(t, 26) + (vertical ? F('M42 12h16l-8 10zM42 88h16l-8-10z', BLK) : F('M12 42v16l10-8zM88 42v16l-10-8z', BLK));
 
-const W = [ // opasnost
-  ['curveR', 'Opasna krivina udesno', G.curveR], ['curveL', 'Opasna krivina ulevo', G.curveL], ['dCurve', 'Dvostruka krivina', G.dCurve],
-  ['upHill', 'Opasan uspon', G.upHill], ['downHill', 'Opasna nizbrdica', G.downHill],
-  ['narrow', 'Suženje puta', G.narrow], ['narrowR', 'Suženje sa desne strane', G.narrowR], ['narrowL', 'Suženje sa leve strane', G.narrowL],
-  ['bumpy', 'Neravan kolovoz', G.bumpy], ['hump', 'Izbočina na putu', G.hump], ['slippery', 'Klizav kolovoz', G.slippery],
-  ['rocks', 'Odron', G.rocks], ['wind', 'Bočni vetar', G.wind], ['works', 'Radovi na putu', G.works],
-  ['wCross', 'Raskrsnica', G.cross], ['wTRight', 'Ukrštanje sa sporednim putem desno', G.tRight], ['wTLeft', 'Ukrštanje sa sporednim putem levo', G.tLeft],
-  ['wTSide', 'Kraj puta – T raskrsnica', G.tSide], ['wY', 'Račvanje', G.yJunc], ['wRound', 'Kružni tok', G.round], ['wSignal', 'Semafor', G.signal],
-  ['wPed', 'Pešaci na putu', G.ped, { crosswalk: true }], ['wKids', 'Deca na putu', G.kids], ['wBike', 'Biciklisti', G.bike],
-  ['wCow', 'Domaće životinje', G.cow], ['wDeer', 'Divljač', G.deer], ['wTwoWay', 'Dvosmerni saobraćaj', G.twoWay],
-  ['wTram', 'Tramvaj', G.tram], ['wRailGate', 'Prelaz preko pruge sa branicima', G.rail], ['wTrain', 'Prelaz preko pruge bez branika', G.train],
-  ['wPlane', 'Nisko leteći avioni', G.plane], ['wTunnel', 'Tunel', G.tunnel], ['wQueue', 'Kolona vozila', G.queue], ['wDanger', 'Opasnost na putu', G.excl],
-].map(([key, name, g, fx]) => ({ key, name, cat: 'opasnost', svg: tri(g(BLK)), fx }));
+const W = [ // warning
+  ['curveR', 'Dangerous bend to the right', G.curveR], ['curveL', 'Dangerous bend to the left', G.curveL], ['dCurve', 'Double bend', G.dCurve],
+  ['upHill', 'Steep ascent', G.upHill], ['downHill', 'Steep descent', G.downHill],
+  ['narrow', 'Road narrows', G.narrow], ['narrowR', 'Road narrows on the right', G.narrowR], ['narrowL', 'Road narrows on the left', G.narrowL],
+  ['bumpy', 'Uneven road', G.bumpy], ['hump', 'Speed hump', G.hump], ['slippery', 'Slippery road', G.slippery],
+  ['rocks', 'Falling rocks', G.rocks], ['wind', 'Crosswind', G.wind], ['works', 'Road works', G.works],
+  ['wCross', 'Crossroads', G.cross], ['wTRight', 'Side road on the right', G.tRight], ['wTLeft', 'Side road on the left', G.tLeft],
+  ['wTSide', 'T-junction', G.tSide], ['wY', 'Y-junction', G.yJunc], ['wRound', 'Roundabout ahead', G.round], ['wSignal', 'Traffic signals ahead', G.signal],
+  ['wPed', 'Pedestrians', G.ped, { crosswalk: true }], ['wKids', 'Children', G.kids], ['wBike', 'Cyclists', G.bike],
+  ['wCow', 'Domestic animals', G.cow], ['wDeer', 'Wild animals', G.deer], ['wTwoWay', 'Two-way traffic', G.twoWay],
+  ['wTram', 'Trams', G.tram], ['wRailGate', 'Level crossing with barriers', G.rail], ['wTrain', 'Level crossing without barriers', G.train],
+  ['wPlane', 'Low-flying aircraft', G.plane], ['wTunnel', 'Tunnel', G.tunnel], ['wQueue', 'Queues likely', G.queue], ['wDanger', 'Other danger', G.excl],
+].map(([key, name, g, fx]) => ({ key, name, cat: 'warning', svg: tri(g(BLK)), fx }));
 
 const SPEED = [10, 20, 30, 40, 50, 60, 70, 80, 90, 100, 110, 120, 130];
-const P = [ // izričite naredbe – zabrane
-  ['noBoth', 'Zabrana saobraćaja u oba smera', ring('', false)],
-  ['noEntry', 'Zabrana saobraćaja u jednom smeru', `<circle cx="50" cy="50" r="46" fill="${RED}"/><rect x="18" y="41" width="64" height="18" fill="${WHT}"/>`, { noEntry: true }],
-  ['noCar', 'Zabrana za putnička vozila', ring(G.car(BLK))], ['noTruck', 'Zabrana za teretna vozila', ring(G.truck(BLK))],
-  ['noBus', 'Zabrana za autobuse', ring(G.bus(BLK))], ['noMoto', 'Zabrana za motocikle', ring(G.moto(BLK))],
-  ['noTractor', 'Zabrana za traktore', ring(G.tractor(BLK))], ['noBike', 'Zabrana za bicikle', ring(G.bike(BLK))],
-  ['noPed', 'Zabrana za pešake', ring(G.ped(BLK))], ['noHorse', 'Zabrana za zaprežna vozila', ring(G.horse(BLK))],
-  ['noLeft', 'Zabrana skretanja ulevo', ring(G.left(BLK), true), { ban: 'L' }],
-  ['noRight', 'Zabrana skretanja udesno', ring(G.right(BLK), true), { ban: 'R' }],
-  ['noUturn', 'Zabrana polukružnog okretanja', ring(G.uturn(BLK), true)],
-  ['noOvertake', 'Zabrana preticanja', ring(`<g transform="translate(0 26) scale(.5)">${G.car(RED)}</g><g transform="translate(50 26) scale(.5)">${G.car(BLK)}</g>`)],
-  ['noOvertakeT', 'Zabrana preticanja teretnim vozilima', ring(`<g transform="translate(0 26) scale(.5)">${G.truck(RED)}</g><g transform="translate(50 26) scale(.5)">${G.car(BLK)}</g>`)],
-  ...SPEED.map((v) => [`speed${v}`, `Ograničenje brzine ${v} km/h`, ringT(v, v >= 100 ? 32 : 40), { speed: v }]),
-  ['endSpeed', 'Prestanak ograničenja brzine', endT(60)],
-  ['endAll', 'Prestanak svih zabrana', endT('')],
-  ['noHorn', 'Zabrana zvučnih signala', ring(G.horn(BLK), true)],
-  ['maxWeight', 'Ograničenje mase', ringT('5t', 34)], ['maxAxle', 'Ograničenje osovinskog opterećenja', ringT('8t', 30)],
-  ['maxHeight', 'Ograničenje visine', dims('3.5m', true)], ['maxWidth', 'Ograničenje širine', dims('2.5m', false)], ['maxLength', 'Ograničenje dužine', dims('12m', false)],
-  ['noStopping', 'Zabrana zaustavljanja i parkiranja', `<circle cx="50" cy="50" r="43" fill="${BLUE}" stroke="${RED}" stroke-width="11"/><path d="M23 23L77 77M77 23L23 77" stroke="${RED}" stroke-width="9"/>`],
-  ['noParking', 'Zabrana parkiranja', `<circle cx="50" cy="50" r="43" fill="${BLUE}" stroke="${RED}" stroke-width="11"/><path d="M23 23L77 77" stroke="${RED}" stroke-width="9"/>`],
-  ['oncoming', 'Prvenstvo za vozila iz suprotnog smera', ring(S('M34 88V30', RED, 9) + F('M18 36L34 10L50 36Z', RED) + S('M66 12V70', BLK, 9) + F('M50 64L66 90L82 64Z', BLK))],
-].map(([key, name, svg, fx]) => ({ key, name, cat: 'zabrana', svg, fx }));
+const P = [ // regulatory – prohibitions
+  ['noBoth', 'No vehicles in both directions', ring('', false)],
+  ['noEntry', 'No entry', `<circle cx="50" cy="50" r="46" fill="${RED}"/><rect x="18" y="41" width="64" height="18" fill="${WHT}"/>`, { noEntry: true }],
+  ['noCar', 'No motor cars', ring(G.car(BLK))], ['noTruck', 'No goods vehicles', ring(G.truck(BLK))],
+  ['noBus', 'No buses', ring(G.bus(BLK))], ['noMoto', 'No motorcycles', ring(G.moto(BLK))],
+  ['noTractor', 'No tractors', ring(G.tractor(BLK))], ['noBike', 'No cycles', ring(G.bike(BLK))],
+  ['noPed', 'No pedestrians', ring(G.ped(BLK))], ['noHorse', 'No horse-drawn vehicles', ring(G.horse(BLK))],
+  ['noLeft', 'No left turn', ring(G.left(BLK), true), { ban: 'L' }],
+  ['noRight', 'No right turn', ring(G.right(BLK), true), { ban: 'R' }],
+  ['noUturn', 'No U-turn', ring(G.uturn(BLK), true)],
+  ['noOvertake', 'No overtaking', ring(`<g transform="translate(0 26) scale(.5)">${G.car(RED)}</g><g transform="translate(50 26) scale(.5)">${G.car(BLK)}</g>`)],
+  ['noOvertakeT', 'No overtaking by goods vehicles', ring(`<g transform="translate(0 26) scale(.5)">${G.truck(RED)}</g><g transform="translate(50 26) scale(.5)">${G.car(BLK)}</g>`)],
+  ...SPEED.map((v) => [`speed${v}`, `Speed limit ${v} km/h`, ringT(v, v >= 100 ? 32 : 40), { speed: v }]),
+  ['endSpeed', 'End of speed limit', endT(60)],
+  ['endAll', 'End of all restrictions', endT('')],
+  ['noHorn', 'No horns', ring(G.horn(BLK), true)],
+  ['maxWeight', 'Weight limit', ringT('5t', 34)], ['maxAxle', 'Axle load limit', ringT('8t', 30)],
+  ['maxHeight', 'Height limit', dims('3.5m', true)], ['maxWidth', 'Width limit', dims('2.5m', false)], ['maxLength', 'Length limit', dims('12m', false)],
+  ['noStopping', 'No stopping', `<circle cx="50" cy="50" r="43" fill="${BLUE}" stroke="${RED}" stroke-width="11"/><path d="M23 23L77 77M77 23L23 77" stroke="${RED}" stroke-width="9"/>`],
+  ['noParking', 'No parking', `<circle cx="50" cy="50" r="43" fill="${BLUE}" stroke="${RED}" stroke-width="11"/><path d="M23 23L77 77" stroke="${RED}" stroke-width="9"/>`],
+  ['oncoming', 'Give way to oncoming traffic', ring(S('M34 88V30', RED, 9) + F('M18 36L34 10L50 36Z', RED) + S('M66 12V70', BLK, 9) + F('M50 64L66 90L82 64Z', BLK))],
+].map(([key, name, svg, fx]) => ({ key, name, cat: 'prohibitory', svg, fx }));
 
 const M = [ // obaveze
-  ['onlyUp', 'Obavezan smer pravo', G.up, { only: ['T'] }], ['onlyRight', 'Obavezan smer udesno', G.right, { only: ['R'] }],
-  ['onlyLeft', 'Obavezan smer ulevo', G.left, { only: ['L'] }], ['onlyUpRight', 'Dozvoljeni smerovi pravo i udesno', G.upRight, { only: ['T', 'R'] }],
-  ['onlyUpLeft', 'Dozvoljeni smerovi pravo i ulevo', G.upLeft, { only: ['T', 'L'] }], ['onlyLR', 'Dozvoljeni smerovi ulevo i udesno', G.leftRight, { only: ['L', 'R'] }],
-  ['keepRight', 'Obavezno obilaženje sa desne strane', G.keepRight], ['keepLeft', 'Obavezno obilaženje sa leve strane', G.keepLeft],
-  ['mRound', 'Kružni tok saobraćaja', G.round], ['mBike', 'Biciklistička staza', G.bike], ['mPed', 'Pešačka staza', G.ped],
-  ['mPedBike', 'Staza za pešake i bicikliste', (c) => `<g transform="translate(-22 0) scale(.62) translate(30 30)">${G.ped(c)}</g><g transform="translate(22 0) scale(.62) translate(30 30)">${G.bike(c)}</g>` + S('M50 14V86', c, 4)],
-  ['mHorse', 'Staza za jahače', G.horse],
-].map(([key, name, g, fx]) => ({ key, name, cat: 'obaveza', svg: blue(g(WHT)), fx }));
-M.push({ key: 'minSpeed', name: 'Najmanja dozvoljena brzina', cat: 'obaveza', svg: `<circle cx="50" cy="50" r="46" fill="${BLUE}"/>${T(30, WHT, 40, 64)}` });
+  ['onlyUp', 'Ahead only', G.up, { only: ['T'] }], ['onlyRight', 'Turn right only', G.right, { only: ['R'] }],
+  ['onlyLeft', 'Turn left only', G.left, { only: ['L'] }], ['onlyUpRight', 'Ahead or right only', G.upRight, { only: ['T', 'R'] }],
+  ['onlyUpLeft', 'Ahead or left only', G.upLeft, { only: ['T', 'L'] }], ['onlyLR', 'Left or right only', G.leftRight, { only: ['L', 'R'] }],
+  ['keepRight', 'Keep right', G.keepRight], ['keepLeft', 'Keep left', G.keepLeft],
+  ['mRound', 'Roundabout', G.round], ['mBike', 'Cycle path', G.bike], ['mPed', 'Footpath', G.ped],
+  ['mPedBike', 'Shared footpath and cycle path', (c) => `<g transform="translate(-22 0) scale(.62) translate(30 30)">${G.ped(c)}</g><g transform="translate(22 0) scale(.62) translate(30 30)">${G.bike(c)}</g>` + S('M50 14V86', c, 4)],
+  ['mHorse', 'Bridleway', G.horse],
+].map(([key, name, g, fx]) => ({ key, name, cat: 'mandatory', svg: blue(g(WHT)), fx }));
+M.push({ key: 'minSpeed', name: 'Minimum speed', cat: 'mandatory', svg: `<circle cx="50" cy="50" r="46" fill="${BLUE}"/>${T(30, WHT, 40, 64)}` });
 
 const PRI = [ // prvenstvo
   { key: 'stop', name: 'STOP', svg: `<path d="M30 4h40l26 26v40L70 96H30L4 70V30z" fill="${RED}" stroke="${WHT}" stroke-width="3"/>${T('STOP', WHT, 26, 59)}`, fx: { sign: 'stop' } },
-  { key: 'yield', name: 'Ukrštanje sa putem sa prvenstvom prolaza', svg: `<path d="M5 10H95L50 92Z" fill="${WHT}" stroke="${RED}" stroke-width="10" stroke-linejoin="round"/>`, fx: { sign: 'yield' } },
-  { key: 'priority', name: 'Put sa prvenstvom prolaza', svg: `<path d="M50 4L96 50L50 96L4 50Z" fill="${WHT}" stroke="${BLK}" stroke-width="2"/><path d="M50 18L82 50L50 82L18 50Z" fill="${YEL}"/>`, fx: { sign: null } },
-  { key: 'endPriority', name: 'Kraj puta sa prvenstvom prolaza', svg: `<path d="M50 4L96 50L50 96L4 50Z" fill="${WHT}" stroke="${BLK}" stroke-width="2"/><path d="M50 18L82 50L50 82L18 50Z" fill="${YEL}"/><path d="M24 76L76 24M30 82L82 30M18 70L70 18" stroke="${BLK}" stroke-width="3"/>` },
-  { key: 'prioOncoming', name: 'Prvenstvo u odnosu na vozila iz suprotnog smera', svg: sq(S('M34 88V30', WHT, 9) + F('M18 36L34 10L50 36Z', WHT) + S('M66 12V70', RED, 9) + F('M50 64L66 90L82 64Z', RED), BLUE, 0.78) },
-].map((s) => ({ ...s, cat: 'prvenstvo' }));
+  { key: 'yield', name: 'Give way', svg: `<path d="M5 10H95L50 92Z" fill="${WHT}" stroke="${RED}" stroke-width="10" stroke-linejoin="round"/>`, fx: { sign: 'yield' } },
+  { key: 'priority', name: 'Priority road', svg: `<path d="M50 4L96 50L50 96L4 50Z" fill="${WHT}" stroke="${BLK}" stroke-width="2"/><path d="M50 18L82 50L50 82L18 50Z" fill="${YEL}"/>`, fx: { sign: null } },
+  { key: 'endPriority', name: 'End of priority road', svg: `<path d="M50 4L96 50L50 96L4 50Z" fill="${WHT}" stroke="${BLK}" stroke-width="2"/><path d="M50 18L82 50L50 82L18 50Z" fill="${YEL}"/><path d="M24 76L76 24M30 82L82 30M18 70L70 18" stroke="${BLK}" stroke-width="3"/>` },
+  { key: 'prioOncoming', name: 'Priority over oncoming traffic', svg: sq(S('M34 88V30', WHT, 9) + F('M18 36L34 10L50 36Z', WHT) + S('M66 12V70', RED, 9) + F('M50 64L66 90L82 64Z', RED), BLUE, 0.78) },
+].map((s) => ({ ...s, cat: 'priority' }));
 
-const I = [ // obaveštenja
-  ['iPed', 'Obeleženi pešački prelaz', sqPanel(`<path d="M50 4L96 92H4Z" fill="${WHT}" stroke="${BLK}" stroke-width="5"/><g transform="translate(22 32) scale(.56)">${G.ped(BLK)}</g>` + F('M14 84h10v8H14zM30 84h10v8H30zM46 84h10v8H46zM62 84h10v8H62zM78 84h10v8H78z', BLK)), { crosswalk: true }],
-  ['iBikeX', 'Biciklistički prelaz', sqPanel(G.bike(BLK))],
-  ['oneWay', 'Jednosmerni put', sq(G.up(WHT))],
-  ['deadEnd', 'Put bez prolaza', sq(F('M38 92V40h24v52z', WHT) + F('M16 10h68v22H16z', RED), BLUE, 0.78)],
-  ['parking', 'Parkiralište', sq(T('P', WHT, 76, 78), BLUE, 0.9)],
-  ['busStop', 'Autobusko stajalište', sqPanel(G.bus(BLK))],
-  ['tramStop', 'Tramvajsko stajalište', sqPanel(G.tram(BLK))],
-  ['taxi', 'Taksi stajalište', sq(T('TAXI', WHT, 30, 60), BLUE, 0.9)],
-  ['lanes', 'Saobraćajne trake', sq(`<g transform="translate(0 8) scale(.34 .84)">${G.left(WHT)}</g><g transform="translate(33 8) scale(.34 .84)">${G.up(WHT)}</g><g transform="translate(66 8) scale(.34 .84)">${G.upRight(WHT)}</g>`, BLUE, 0.86)],
-  ['laneEnd', 'Završetak saobraćajne trake', sq(S('M28 92V10M50 92V54L72 30V10M72 92V70', WHT, 7), BLUE, 0.86)],
-  ['recSpeed', 'Preporučena brzina', sq(T(50, WHT, 46, 66), BLUE, 0.9)],
-  ['zone30', 'Zona usporenog saobraćaja 30', `<rect x="5" y="5" width="90" height="90" rx="8" fill="${WHT}" stroke="${BLK}" stroke-width="3"/>${T('ZONA', BLK, 16, 26)}<g transform="translate(50 60) scale(.62) translate(-50 -50)">${ringT(30, 40)}</g>`],
-  ['living', 'Zona usporenog saobraćaja (woonerf)', sq(G.house(WHT))],
-  ['pedZone', 'Pešačka zona', sq(G.ped(WHT))],
-  ['underpass', 'Podzemni pešački prolaz', sq(G.stairs(WHT))],
-  ['motorway', 'Autoput', sq(F('M38 92L46 40h8l8 52zM10 30h80v10H10z', WHT) + F('M14 92L40 40h4L26 92zM86 92L60 40h-4l18 52z', WHT), GRN, 0.86)],
-  ['endMotorway', 'Kraj autoputa', sq(F('M38 92L46 40h8l8 52zM10 30h80v10H10z', WHT) + `<path d="M8 92L92 8" stroke="${RED}" stroke-width="9"/>`, GRN, 0.86)],
-  ['expressway', 'Put rezervisan za motorna vozila', sq(G.car(WHT), BLUE, 0.86)],
-  ['hospital', 'Bolnica', sq(T('H', WHT, 76, 78), BLUE, 0.9)],
-  ['fuel', 'Benzinska stanica', sqPanel(G.fuel(BLK))],
-  ['service', 'Auto-servis', sqPanel(G.wrench(BLK))],
+const I = [ // information
+  ['iPed', 'Pedestrian crossing', sqPanel(`<path d="M50 4L96 92H4Z" fill="${WHT}" stroke="${BLK}" stroke-width="5"/><g transform="translate(22 32) scale(.56)">${G.ped(BLK)}</g>` + F('M14 84h10v8H14zM30 84h10v8H30zM46 84h10v8H46zM62 84h10v8H62zM78 84h10v8H78z', BLK)), { crosswalk: true }],
+  ['iBikeX', 'Cycle crossing', sqPanel(G.bike(BLK))],
+  ['oneWay', 'One-way road', sq(G.up(WHT))],
+  ['deadEnd', 'Dead end', sq(F('M38 92V40h24v52z', WHT) + F('M16 10h68v22H16z', RED), BLUE, 0.78)],
+  ['parking', 'Parking', sq(T('P', WHT, 76, 78), BLUE, 0.9)],
+  ['busStop', 'Bus stop', sqPanel(G.bus(BLK))],
+  ['tramStop', 'Tram stop', sqPanel(G.tram(BLK))],
+  ['taxi', 'Taxi rank', sq(T('TAXI', WHT, 30, 60), BLUE, 0.9)],
+  ['lanes', 'Lane arrangement', sq(`<g transform="translate(0 8) scale(.34 .84)">${G.left(WHT)}</g><g transform="translate(33 8) scale(.34 .84)">${G.up(WHT)}</g><g transform="translate(66 8) scale(.34 .84)">${G.upRight(WHT)}</g>`, BLUE, 0.86)],
+  ['laneEnd', 'Lane ends', sq(S('M28 92V10M50 92V54L72 30V10M72 92V70', WHT, 7), BLUE, 0.86)],
+  ['recSpeed', 'Recommended speed', sq(T(50, WHT, 46, 66), BLUE, 0.9)],
+  ['zone30', 'Zone 30', `<rect x="5" y="5" width="90" height="90" rx="8" fill="${WHT}" stroke="${BLK}" stroke-width="3"/>${T('ZONE', BLK, 16, 26)}<g transform="translate(50 60) scale(.62) translate(-50 -50)">${ringT(30, 40)}</g>`],
+  ['living', 'Living street (woonerf)', sq(G.house(WHT))],
+  ['pedZone', 'Pedestrian zone', sq(G.ped(WHT))],
+  ['underpass', 'Pedestrian underpass', sq(G.stairs(WHT))],
+  ['motorway', 'Motorway', sq(F('M38 92L46 40h8l8 52zM10 30h80v10H10z', WHT) + F('M14 92L40 40h4L26 92zM86 92L60 40h-4l18 52z', WHT), GRN, 0.86)],
+  ['endMotorway', 'End of motorway', sq(F('M38 92L46 40h8l8 52zM10 30h80v10H10z', WHT) + `<path d="M8 92L92 8" stroke="${RED}" stroke-width="9"/>`, GRN, 0.86)],
+  ['expressway', 'Expressway', sq(G.car(WHT), BLUE, 0.86)],
+  ['hospital', 'Hospital', sq(T('H', WHT, 76, 78), BLUE, 0.9)],
+  ['fuel', 'Fuel station', sqPanel(G.fuel(BLK))],
+  ['service', 'Vehicle service', sqPanel(G.wrench(BLK))],
   ['hotel', 'Hotel / motel', sqPanel(G.bed(BLK))],
-  ['phone', 'Telefon', sqPanel(G.phone(BLK))],
-  ['uturnPlace', 'Mesto za polukružno okretanje', sq(G.uturn(WHT))],
-].map(([key, name, svg, fx]) => ({ key, name, cat: 'obaveštenje', svg, fx }));
+  ['phone', 'Telephone', sqPanel(G.phone(BLK))],
+  ['uturnPlace', 'U-turn point', sq(G.uturn(WHT))],
+].map(([key, name, svg, fx]) => ({ key, name, cat: 'information', svg, fx }));
 
 export const SIGN_CATS = [
-  { key: 'prvenstvo', ico: 'yield' }, { key: 'opasnost', ico: 'wDanger' }, { key: 'zabrana', ico: 'speed50' },
-  { key: 'obaveza', ico: 'onlyUp' }, { key: 'obaveštenje', ico: 'iPed' },
+  { key: 'priority', label: 'Priority', ico: 'yield' }, { key: 'warning', label: 'Warning', ico: 'wDanger' }, { key: 'prohibitory', label: 'Prohibitory', ico: 'speed50' },
+  { key: 'mandatory', label: 'Mandatory', ico: 'onlyUp' }, { key: 'information', label: 'Information', ico: 'iPed' },
 ];
 export const SIGNS = [...PRI, ...W, ...P, ...M, ...I];
 export const SIGN_BY_KEY = Object.fromEntries(SIGNS.map((s) => [s.key, s]));
 export const signSVG = (key, cls = '') => `<svg class="${cls}" viewBox="0 0 100 100" aria-hidden="true">${SIGN_BY_KEY[key]?.svg || ''}</svg>`;
 
-// zajednički uticaj znakova jednog kraka na trake: zabranjeni i dozvoljeni smerovi, zabrana ulaska
+// combined effect of one leg's signs on its lanes: banned and allowed movements, no entry
 export function signEffects(keys = []) {
   const ban = new Set(); let only = null, noEntry = false, crosswalk = false, speed = null;
   for (const k of keys) {
