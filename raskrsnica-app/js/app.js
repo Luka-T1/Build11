@@ -1,4 +1,4 @@
-// Glavna logika interfejsa: mapa, zaokruživanje, podaci, rešenje, simulacija i rezultati.
+// Main UI logic: map, lasso, data, design, simulation and results.
 import { CONFIG, getTomTomKey } from './config.js';
 import { makeProjection, pointAt, fitCircle, compass, offsetPolyline, bearingOfXY, norm180, polylineLength } from './geometry.js';
 import { demoScene, cloneScene, classInfo, sceneForHour, deriveScene, DEFAULT_PROFILE, hourLabel } from './scene.js';
@@ -25,17 +25,17 @@ const state = {
 };
 try { const v = parseFloat(localStorage.getItem('valueOfTime')); if (v > 0) CONFIG.valueOfTime = v; } catch {}
 
-// ------------------------------------------------------------------ tipovi rešenja
+// ------------------------------------------------------------------ design types
 const TYPES = [
-  { key: 'roundabout-1', ico: 'i-round1', name: 'Kružni tok, 1 traka', desc: 'Smiruje brzine, malo teških sudara. Radi dobro do oko 2.000 voz/h ukupno.' },
-  { key: 'roundabout-2', ico: 'i-round2', name: 'Kružni tok, 2 trake', desc: 'Za jače tokove. Traži prečnik 46–67 m.' },
-  { key: 'signal-fixed', ico: 'i-signal', name: 'Semafor, fiksni plan', desc: 'Isti ciklus stalno. Vremena po Websteru ili ručno.' },
-  { key: 'signal-actuated', ico: 'i-signal-a', name: 'Semafor, adaptivni', desc: 'Detektori produžavaju zeleno i preskaču prazne faze.' },
-  { key: 'priority-stop', ico: 'i-stop', name: 'STOP na sporednom putu', desc: 'Najjeftinije rešenje kada je sporedni put slab.' },
-  { key: 'priority-yield', ico: 'i-yield', name: 'Ustupi prvenstvo', desc: 'Kao STOP, ali vozač ne mora da stane ako je slobodno.' },
-  { key: 'allstop', ico: 'i-allstop', name: 'STOP na svim prilazima', desc: 'Za slabe i ujednačene tokove.' },
+  { key: 'roundabout-1', ico: 'i-round1', name: 'Roundabout, 1 lane', desc: 'Calms speeds, few severe crashes. Works well up to about 2,000 veh/h in total.' },
+  { key: 'roundabout-2', ico: 'i-round2', name: 'Roundabout, 2 lanes', desc: 'For heavier flows. Needs a 46–67 m diameter.' },
+  { key: 'signal-fixed', ico: 'i-signal', name: 'Signal, fixed time', desc: 'The same cycle all the time. Timings by Webster or set manually.' },
+  { key: 'signal-actuated', ico: 'i-signal-a', name: 'Signal, actuated', desc: 'Detectors extend the green and skip empty phases.' },
+  { key: 'priority-stop', ico: 'i-stop', name: 'STOP on the minor road', desc: 'The cheapest option when the minor road is light.' },
+  { key: 'priority-yield', ico: 'i-yield', name: 'Give way', desc: 'Like STOP, but drivers need not stop when the way is clear.' },
+  { key: 'allstop', ico: 'i-allstop', name: 'All-way STOP', desc: 'For light, balanced flows.' },
 ];
-const DESIGN_LABEL = { ...Object.fromEntries(TYPES.map((t) => [t.key, t.name])), none: 'Bez semafora i znakova' };
+const DESIGN_LABEL = { ...Object.fromEntries(TYPES.map((t) => [t.key, t.name])), none: 'No signal or signs' };
 
 function designFromKey(key, p = {}) {
   if (key === 'none') return { type: 'priority', params: { stop: false, none: true } };
@@ -55,11 +55,11 @@ const defaultRadius = (key) => (key === 'roundabout-2' ? 24 : 16);
 const profile = () => state.scene?.profile || DEFAULT_PROFILE;
 const baseHour = () => state.scene?.baseHour ?? 8;
 const exDesign = () => designFromKey(state.exKey, state.exParams);
-// predlog za sat h: nove ulice su zapisane za osnovni sat i skaliraju se dnevnim profilom
+// proposal for hour h: new streets are stored for the base hour and scaled by the daily profile
 function prDesign(h = state.hour) {
   syncKey();
   const d = designFromKey(state.prKey, state.prParams);
-  // znakovi koje je projektant postavio: krakovi bez znaka čine glavni put
+  // signs placed by the designer: legs without a sign form the major road
   if (d.type === 'priority' && state.prKey !== 'none') {
     const ids = designIds();
     d.params.major = ids.map((id, i) => (state.signs[id] ? -1 : i)).filter((i) => i >= 0);
@@ -72,8 +72,8 @@ function prDesign(h = state.hour) {
   return d;
 }
 const curScene = (h = state.hour) => sceneForHour(state.scene, h);
-// znakovi koji menjaju saobraćaj: zabrane i obavezni smerovi menjaju dozvoljene pokrete po traci,
-// zabrana ulaska zatvara izlaz u tu ulicu
+// signs that change traffic: prohibitions and mandatory directions change the allowed movements per lane,
+// no entry closes the exit into that street
 function applySignEffects(d) {
   for (const [id, keys] of Object.entries(state.legSigns)) {
     if (!keys?.length) continue;
@@ -89,18 +89,18 @@ function applySignEffects(d) {
   }
 }
 
-// ------------------------------------------------------------------ mapa
+// ------------------------------------------------------------------ map
 const map = L.map('map', { zoomControl: false, preferCanvas: true }).setView([CONFIG.startView.lat, CONFIG.startView.lng], CONFIG.startView.zoom);
-const osmLayer = L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', { maxZoom: 20, maxNativeZoom: 19, attribution: '© OpenStreetMap saradnici', className: 'osm-tiles' }).addTo(map);
-const satLayer = L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}', { maxZoom: 20, maxNativeZoom: 19, attribution: 'Snimak © Esri, Maxar, Earthstar' });
-L.control.layers({ 'Mapa': osmLayer, 'Satelit': satLayer }, {}, { position: 'bottomleft' }).addTo(map);
+const osmLayer = L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', { maxZoom: 20, maxNativeZoom: 19, attribution: '© OpenStreetMap contributors', className: 'osm-tiles' }).addTo(map);
+const satLayer = L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}', { maxZoom: 20, maxNativeZoom: 19, attribution: 'Imagery © Esri, Maxar, Earthstar' });
+L.control.layers({ 'Map': osmLayer, 'Satellite': satLayer }, {}, { position: 'bottomleft' }).addTo(map);
 L.control.zoom({ position: 'bottomright' }).addTo(map);
 L.control.scale({ imperial: false, position: 'bottomleft' }).addTo(map);
 const canvas = new MapCanvas(map);
 let polyLayer = null;
 const labelLayer = L.layerGroup().addTo(map);
 
-// ------------------------------------------------------------------ pomoćno
+// ------------------------------------------------------------------ helpers
 function toast(msg, ms = 3800) {
   const t = $('#toast'); t.textContent = msg; t.hidden = false;
   clearTimeout(toast.h); toast.h = setTimeout(() => (t.hidden = true), ms);
@@ -125,15 +125,15 @@ function enableSteps(max) { $$('.steps button').forEach((b) => (b.disabled = +b.
 $$('.steps button').forEach((b) => b.addEventListener('click', () => !b.disabled && goStep(+b.dataset.step)));
 
 function srcBadge(src = '') {
-  if (src.startsWith('brojanje')) return `<span class="q hi" title="${esc(src)}">brojanje</span>`;
-  if (src.startsWith('ruč')) return `<span class="q hi" title="${esc(src)}">ručni unos</span>`;
-  if (/TomTom/.test(src)) return `<span class="q mid" title="${esc(src)}">TomTom procena</span>`;
-  if (src === 'nova ulica') return '<span class="q">nova ulica</span>';
-  return `<span class="q lo" title="${esc(src)}">procena</span>`;
+  if (src.startsWith('count')) return `<span class="q hi" title="${esc(src)}">count</span>`;
+  if (src.startsWith('manual')) return `<span class="q hi" title="${esc(src)}">manual entry</span>`;
+  if (/TomTom/.test(src)) return `<span class="q mid" title="${esc(src)}">TomTom estimate</span>`;
+  if (src === 'new street') return '<span class="q">new street</span>';
+  return `<span class="q lo" title="${esc(src)}">estimate</span>`;
 }
-const MOVE_NAME = { L: 'levo', T: 'pravo', R: 'desno' };
+const MOVE_NAME = { L: 'Left', T: 'Through', R: 'Right' };
 
-// ------------------------------------------------------------------ crtanje prstom (zaokruživanje, krug, nova ulica)
+// ------------------------------------------------------------------ finger drawing (lasso, circle, new street)
 function lasso(onDone, hint, minPts = 6, opt = {}) {
   stopAnim();
   const layer = document.createElement('div');
@@ -155,7 +155,7 @@ function lasso(onDone, hint, minPts = 6, opt = {}) {
     document.removeEventListener('keydown', escKey);
     lasso.active = null;
     if (!cancel && pts.length >= minPts) onDone(pts);
-    else if (!cancel) toast('Prekratko');
+    else if (!cancel) toast('Too short');
   };
   const escKey = (e) => { if (e.key !== 'Escape') return; end(true); if (opt.quiet) setTool('select'); };
   document.addEventListener('keydown', escKey);
@@ -169,7 +169,7 @@ function lasso(onDone, hint, minPts = 6, opt = {}) {
 }
 function startAreaLasso() {
   if (lasso.active) return lasso.active(true);
-  lasso(analyzeArea, 'Zaokružite');
+  lasso(analyzeArea, 'Circle the intersection');
 }
 $('#btnLasso').addEventListener('click', startAreaLasso);
 $('#btnLasso2').addEventListener('click', startAreaLasso);
@@ -198,7 +198,7 @@ $('#btnDemo').addEventListener('click', () => {
   setStatus($('#status1'), '', 'ok');
 });
 
-// ------------------------------------------------------------------ scena
+// ------------------------------------------------------------------ scene
 function setScene(scene, keep = false) {
   state.scene = scene;
   state.proj = makeProjection(scene.center);
@@ -209,9 +209,9 @@ function setScene(scene, keep = false) {
     state.results = null;
     initProposalFromExisting();
   }
-  $('#sceneTitle').textContent = scene.title || 'Postojeće stanje';
+  $('#sceneTitle').textContent = scene.title || 'Existing layout';
   const n = scene.approaches.length;
-  $('#sceneMeta').textContent = `${n} ${n === 3 ? 'kraka' : n < 5 ? 'kraka' : 'krakova'} · geometrija: ${scene.source === 'demo' ? 'primer' : 'OpenStreetMap'}`;
+  $('#sceneMeta').textContent = `${n} legs · geometry: ${scene.source === 'demo' ? 'example' : 'OpenStreetMap'}`;
   $('#exType').value = state.exKey;
   updateExParamsUI();
   focusScene(18);
@@ -222,7 +222,7 @@ function setScene(scene, keep = false) {
   setView('existing');
   goStep(2);
 }
-// telefon: raskrsnica ide u sredinu vidljivog dela mape (između palete i donjeg panela)
+// phone: put the intersection in the middle of the visible map (between the palette and the bottom sheet)
 function centerForEditing() {
   if (!state.scene || window.innerWidth >= 820) return;
   setTimeout(() => {
@@ -239,7 +239,7 @@ function focusScene(z) {
   if (window.innerWidth < 820) map.panBy([0, $('#panel').offsetHeight / 2], { animate: false });
 }
 
-// znakovi postavljeni na ulice predloga: crtaju se pored desne ivice kolovoza, ispred raskrsnice
+// signs placed on the proposal's streets: drawn beside the right kerb, ahead of the junction
 const signLayer = L.layerGroup().addTo(map);
 function drawSignMarkers() {
   signLayer.clearLayers();
@@ -275,7 +275,7 @@ function drawLabels() {
     const w = (a.lanesIn + Math.max(1, a.lanesOut)) * 3.5 / 2;
     const p = pointAt(offsetPolyline(a.path, w + 24), 95);
     const ll = state.proj.toLatLng(p[0], p[1]);
-    L.marker(ll, { interactive: false, icon: L.divIcon({ className: 'ap-label', html: `<span>${compass(a.bearing)} · ${Math.round(a.volume)} voz/h</span>`, iconSize: null }) }).addTo(labelLayer);
+    L.marker(ll, { interactive: false, icon: L.divIcon({ className: 'ap-label', html: `<span>${compass(a.bearing)} · ${Math.round(a.volume)} veh/h</span>`, iconSize: null }) }).addTo(labelLayer);
   }
 }
 
@@ -289,7 +289,7 @@ function setView(v) {
     if (v === 'existing') sim = new Simulation(curScene(), exDesign(), { seed: 1 });
     else if (designIds().length >= 2) sim = new Simulation(curScene(), prDesign(), { seed: 1 });
     if (v === 'proposal' && editing) ghost = new Simulation(curScene(), exDesign(), { seed: 1 });
-  } catch (e) { console.error(e); toast('Greška u prikazu: ' + e.message); }
+  } catch (e) { console.error(e); toast('Display error: ' + e.message); }
   if (v === 'proposal') state.prSim = sim;
   canvas.set(sim, state.proj, null, { ghost, sel: v === 'proposal' && editing ? state.sel : null, target: v === 'proposal' && editing && ['signal', 'roundabout', 'erase'].includes(state.tool) });
   drawLabels();
@@ -298,7 +298,7 @@ $$('#viewToggle button').forEach((b) => b.addEventListener('click', () => { stop
 
 function invalidate() { if (state.results) { state.results = null; enableSteps(3); } }
 
-// ------------------------------------------------------------------ KORAK 2: podaci
+// ------------------------------------------------------------------ STEP 2: data
 function updateExParamsUI() {
   $('#exCycleWrap').hidden = !state.exKey.startsWith('signal');
   $('#exRadiusWrap').hidden = !state.exKey.startsWith('roundabout');
@@ -311,7 +311,7 @@ $('#exRadius').addEventListener('change', (e) => { state.exParams.radius = Math.
 
 function refreshData() { renderHourChart(); renderApList(); drawLabels(); }
 
-// dnevni profil – 24 stubića, klik ili prevlačenje bira sat
+// daily profile – 24 bars, click or drag to pick the hour
 function renderHourChart() {
   const svg = $('#hourChart');
   const totals = Array.from({ length: 24 }, (_, h) => curScene(h).approaches.reduce((s, a) => s + (a.lanesIn ? a.volume : 0), 0));
@@ -319,11 +319,11 @@ function renderHourChart() {
   const counted = new Set(Object.keys(state.scene.counts || {}).map(Number));
   svg.innerHTML = totals.map((t, h) => {
     const hgt = Math.max(2, 44 * t / max);
-    return `<rect x="${h * 10 + 1}" y="${48 - hgt}" width="8" height="${hgt}" rx="1" class="${h === state.hour ? 'sel' : counted.has(h) ? 'counted' : ''}"><title>${hourLabel(h)}: ${Math.round(t)} voz/h</title></rect>`;
+    return `<rect x="${h * 10 + 1}" y="${48 - hgt}" width="8" height="${hgt}" rx="1" class="${h === state.hour ? 'sel' : counted.has(h) ? 'counted' : ''}"><title>${hourLabel(h)}: ${Math.round(t)} veh/h</title></rect>`;
   }).join('') + '<rect class="hit" x="0" y="0" width="240" height="48"/>';
-  $('#hourLabel').textContent = `${hourLabel(state.hour)} · ${Math.round(totals[state.hour])} voz/h`;
+  $('#hourLabel').textContent = `${hourLabel(state.hour)} · ${Math.round(totals[state.hour])} veh/h`;
   const hrs = [...counted].sort((a, b) => a - b);
-  $('#profileNote').textContent = hrs.length ? `Brojanje: ${hourLabel(hrs[0])} … ${hourLabel(hrs[hrs.length - 1])}` : '';
+  $('#profileNote').textContent = hrs.length ? `Counted: ${hourLabel(hrs[0])} … ${hourLabel(hrs[hrs.length - 1])}` : '';
 }
 (() => {
   const svg = $('#hourChart');
@@ -344,23 +344,23 @@ function renderApList() {
   const open = new Set($$('#apList details[open]').map((d) => d.dataset.i));
   box.innerHTML = sc.approaches.map((a, i) => {
     const t = a.traffic;
-    const tt = t ? `<p class="note">TomTom: ${t.currentSpeed} od ${t.freeFlowSpeed} km/h (zagušenje ${t.congestion}%, pouzdanost ${t.confidence}). Mereno u ${t.hour} h, svedeno na osnovni sat ×${t.toPeak}.</p>` : '';
+    const tt = t ? `<p class="note">TomTom: ${t.currentSpeed} of ${t.freeFlowSpeed} km/h (congestion ${t.congestion}%, confidence ${t.confidence}). Measured at ${t.hour}:00, scaled to the base hour ×${t.toPeak}.</p>` : '';
     const cw = a.crosswalk?.on;
     return `<details class="row" data-i="${i}" ${open.has(String(i)) ? 'open' : ''}>
-      <summary><span class="dir">${compass(a.bearing)}</span><span class="nm"><b>${esc(a.name) || 'Bez naziva'}</b><span>${a.lanesIn} ul. / ${a.lanesOut} izl. traka · ${srcBadge(a.source)}${cw ? ' · prelaz' : ''}</span></span><span class="vol num">${a.lanesIn ? Math.round(a.volume) : '–'}<small>voz/h</small></span><svg class="chev"><use href="#i-chevron"/></svg></summary>
+      <summary><span class="dir">${compass(a.bearing)}</span><span class="nm"><b>${esc(a.name) || 'Unnamed'}</b><span>${a.lanesIn} in / ${a.lanesOut} out · ${srcBadge(a.source)}${cw ? ' · crossing' : ''}</span></span><span class="vol num">${a.lanesIn ? Math.round(a.volume) : '–'}<small>veh/h</small></span><svg class="chev"><use href="#i-chevron"/></svg></summary>
       <div class="row-body">
         <div class="fields">
-          <label>Ulazne trake <input type="number" min="0" max="5" data-f="lanesIn" value="${a.lanesIn}"></label>
-          <label>Izlazne trake <input type="number" min="0" max="5" data-f="lanesOut" value="${a.lanesOut}"></label>
-          <label>Brzina, km/h <input type="number" min="10" max="130" data-f="speed" value="${a.speed}"></label>
+          <label>Lanes in <input type="number" min="0" max="5" data-f="lanesIn" value="${a.lanesIn}"></label>
+          <label>Lanes out <input type="number" min="0" max="5" data-f="lanesOut" value="${a.lanesOut}"></label>
+          <label>Speed, km/h <input type="number" min="10" max="130" data-f="speed" value="${a.speed}"></label>
         </div>
         <div class="fields">
-          <label>Protok, voz/h <input type="number" min="0" max="5000" step="10" data-f="volume" value="${Math.round(a.volume)}" ${a.lanesIn ? '' : 'disabled'}></label>
-          <label>Levo / pravo / desno, % <span class="split"><input type="number" min="0" max="100" data-f="L" value="${a.split.L}"><input type="number" min="0" max="100" data-f="T" value="${a.split.T}"><input type="number" min="0" max="100" data-f="R" value="${a.split.R}"></span></label>
-          <label>Teška, % <input type="number" min="0" max="60" data-f="heavy" value="${Math.round(a.heavy * 100)}"></label>
+          <label>Flow, veh/h <input type="number" min="0" max="5000" step="10" data-f="volume" value="${Math.round(a.volume)}" ${a.lanesIn ? '' : 'disabled'}></label>
+          <label>Left / through / right, % <span class="split"><input type="number" min="0" max="100" data-f="L" value="${a.split.L}"><input type="number" min="0" max="100" data-f="T" value="${a.split.T}"><input type="number" min="0" max="100" data-f="R" value="${a.split.R}"></span></label>
+          <label>Heavy, % <input type="number" min="0" max="60" data-f="heavy" value="${Math.round(a.heavy * 100)}"></label>
         </div>
-        <label class="check"><input type="checkbox" data-f="cw" ${cw ? 'checked' : ''}> Pešački prelaz preko ovog kraka</label>
-        ${cw ? `<div class="fields"><label>Pešaka na sat <input type="number" min="0" max="5000" step="10" data-f="peds" value="${a.crosswalk.peds || 0}"></label></div>` : ''}
+        <label class="check"><input type="checkbox" data-f="cw" ${cw ? 'checked' : ''}> Pedestrian crossing on this leg</label>
+        ${cw ? `<div class="fields"><label>Pedestrians per hour <input type="number" min="0" max="5000" step="10" data-f="peds" value="${a.crosswalk.peds || 0}"></label></div>` : ''}
         ${tt}
       </div></details>`;
   }).join('');
@@ -372,7 +372,7 @@ function onApEdit(i, inp) {
   const f = inp.dataset.f, v = Math.max(0, +inp.value || 0);
   const h = state.hour, counts = state.scene.counts;
   const countSlot = () => {
-    // kada postoji brojanje, ručna izmena se upisuje za izabrani sat
+    // when counts exist, a manual edit is stored for the selected hour
     const cur = curScene().approaches[i];
     counts[h] ||= {};
     const c = counts[h][a.id] || { L: cur.volume * cur.split.L / 100, T: cur.volume * cur.split.T / 100, R: cur.volume * cur.split.R / 100, heavy: cur.heavy };
@@ -380,7 +380,7 @@ function onApEdit(i, inp) {
   };
   if (f === 'volume') {
     if (counts) { const c = countSlot(); const tot = c.L + c.T + c.R || 1; for (const m of 'LTR') c[m] = (tot > 1 ? c[m] / tot : a.split[m] / 100) * v; }
-    else { a.volume = Math.round(v * (profile()[baseHour()] / (profile()[h] || 1))); a.source = 'ručni unos'; }
+    else { a.volume = Math.round(v * (profile()[baseHour()] / (profile()[h] || 1))); a.source = 'manual entry'; }
   } else if (f === 'L' || f === 'T' || f === 'R') {
     if (counts && (counts[h]?.[a.id])) { const c = countSlot(); const tot = c.L + c.T + c.R; c[f] = tot * v / 100; }
     else a.split[f] = v;
@@ -392,26 +392,26 @@ function onApEdit(i, inp) {
   invalidate(); refreshData(); renderDesign(); setView(state.view);
 }
 
-// --- uvoz brojanja
+// --- count import
 $('#fileCounts').addEventListener('change', async (e) => {
   const f = e.target.files[0]; e.target.value = '';
   if (!f || !state.scene) return;
   const st = $('#status2');
-  setStatus(st, `Čitam ${esc(f.name)}…`);
+  setStatus(st, `Reading ${esc(f.name)}…`);
   try {
     let parsed = null, lastErr = null;
     const tryRows = (rows) => { try { parsed = parseCounts(rows, state.scene.approaches); return true; } catch (err) { lastErr = err; return false; } };
     if (/\.csv$/i.test(f.name)) tryRows(parseCSV(await f.text()));
     else {
-      if (!window.XLSX) throw new Error('Biblioteka za Excel nije učitana. Sačuvajte tabelu kao CSV i probajte ponovo.');
+      if (!window.XLSX) throw new Error('The Excel library did not load. Save the table as CSV and try again.');
       const wb = XLSX.read(await f.arrayBuffer(), { type: 'array', cellDates: true });
       for (const name of wb.SheetNames) if (tryRows(XLSX.utils.sheet_to_json(wb.Sheets[name], { header: 1, raw: true, defval: '' }))) break;
     }
-    if (!parsed) throw lastErr || new Error('Tabela nije prepoznata.');
+    if (!parsed) throw lastErr || new Error('The table was not recognised.');
     applyCounts(state.scene, parsed);
     state.hour = parsed.peak;
     invalidate(); refreshData(); renderDesign(); setView('existing');
-    setStatus(st, `Uvezeno ${parsed.rows} redova${parsed.quarterly ? ' (15-min intervali sabrani u sate)' : ''}. Vršni sat: ${hourLabel(parsed.peak)}.${parsed.warnings.length ? '<br>' + parsed.warnings.map(esc).join('<br>') : ''}`, parsed.warnings.length ? '' : 'ok');
+    setStatus(st, `Imported ${parsed.rows} rows${parsed.quarterly ? ' (15-min intervals summed into hours)' : ''}. Peak hour: ${hourLabel(parsed.peak)}.${parsed.warnings.length ? '<br>' + parsed.warnings.map(esc).join('<br>') : ''}`, parsed.warnings.length ? '' : 'ok');
   } catch (err) {
     console.error(err);
     setStatus(st, esc(err.message), 'err');
@@ -424,27 +424,27 @@ $('#btnTemplate').addEventListener('click', () => {
     const wb = XLSX.utils.book_new();
     const ws = XLSX.utils.aoa_to_sheet(rows);
     ws['!cols'] = [{ wch: 7 }, { wch: 8 }, { wch: 24 }, { wch: 8 }, { wch: 8 }, { wch: 8 }, { wch: 9 }, { wch: 8 }];
-    XLSX.utils.book_append_sheet(wb, ws, 'Brojanje');
-    XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(TEMPLATE_HELP), 'Uputstvo');
-    XLSX.writeFile(wb, 'brojanje-sablon.xlsx');
-  } else download('brojanje-sablon.csv', '﻿' + rows.map((r) => r.join(';')).join('\n'), 'text/csv');
+    XLSX.utils.book_append_sheet(wb, ws, 'Counts');
+    XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(TEMPLATE_HELP), 'How to fill in');
+    XLSX.writeFile(wb, 'counts-template.xlsx');
+  } else download('counts-template.csv', '﻿' + rows.map((r) => r.join(';')).join('\n'), 'text/csv');
 });
 
 $('#btnTraffic').addEventListener('click', async () => {
   const key = getTomTomKey();
   const st = $('#status2');
-  if (!key) { setStatus(st, 'TomTom ključ', 'err'); openSettings(); return; }
+  if (!key) { setStatus(st, 'Add a TomTom API key in Settings first.', 'err'); openSettings(); return; }
   const btn = $('#btnTraffic'); btn.disabled = true;
   let n = 0;
-  const total = state.scene.approaches.filter((a) => a.lanesIn && !/^(brojanje|ruč)/.test(a.source)).length;
-  setStatus(st, 'Preuzimam brzine sa TomTom servisa…');
+  const total = state.scene.approaches.filter((a) => a.lanesIn && !/^(count|manual)/.test(a.source)).length;
+  setStatus(st, 'Fetching speeds from TomTom…');
   try {
-    // brojanje ima prednost: TomTom se ne primenjuje na krakove sa brojanjem
-    const keepSrc = state.scene.approaches.map((a) => /^(brojanje|ruč)/.test(a.source) ? { ...a } : null);
-    const res = await enrichWithTraffic(state.scene, state.proj, key, 'peak', () => setStatus(st, `Krak ${++n} od ${state.scene.approaches.filter((a) => a.lanesIn).length}…`), profile());
+    // counts take precedence: TomTom is not applied to counted legs
+    const keepSrc = state.scene.approaches.map((a) => /^(count|manual)/.test(a.source) ? { ...a } : null);
+    const res = await enrichWithTraffic(state.scene, state.proj, key, 'peak', () => setStatus(st, `Leg ${++n} of ${state.scene.approaches.filter((a) => a.lanesIn).length}…`), profile());
     keepSrc.forEach((k, i) => { if (k) Object.assign(state.scene.approaches[i], { volume: k.volume, source: k.source, speed: k.speed }); });
     const ok = res.filter((r) => r.ok).length, low = res.filter((r) => r.lowConfidence).length;
-    setStatus(st, `TomTom podaci za ${ok} od ${res.length} krakova (${new Date().toLocaleTimeString('sr-RS', { hour: '2-digit', minute: '2-digit' })}).${low ? ` ${low} sa niskom pouzdanošću.` : ''} Protok je procena iz brzine; brojanje je tačnije.`, ok ? 'ok' : 'err');
+    setStatus(st, `TomTom data for ${ok} of ${res.length} legs (${new Date().toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' })}).${low ? ` ${low} with low confidence.` : ''} Flow is estimated from speed; a count is more accurate.`, ok ? 'ok' : 'err');
     invalidate(); refreshData(); setView(state.view);
   } catch (e) { setStatus(st, esc(e.message), 'err'); }
   finally { btn.disabled = false; }
@@ -452,18 +452,18 @@ $('#btnTraffic').addEventListener('click', async () => {
 });
 $('#toStep3').addEventListener('click', () => goStep(3));
 
-// ------------------------------------------------------------------ KORAK 3: crtanje rešenja iz komponenti
-// Projektant sam gradi rešenje: briše postojeće ulice, crta nove, postavlja kružni tok, semafor,
-// znakove i prelaze. Upravljanje raskrsnicom se izvodi iz postavljenih komponenti (syncKey).
+// ------------------------------------------------------------------ STEP 3: drawing the design from components
+// The designer builds the design: erases existing streets, draws new ones, places a roundabout, signal,
+// signs and crossings. Intersection control is derived from the placed components (syncKey).
 const TOOLS = {
-  select: 'Dodirnite ulicu ili centar raskrsnice da vidite i promenite podešavanja. Mapa se pomera prevlačenjem.',
-  road: 'Povucite prstom od raskrsnice ka spolja. Ulica se uvek spaja sa raskrsnicom. Za pomeranje mape izaberite „Izaberi“.',
-  roundabout: 'Prstom nacrtajte krug oko raskrsnice. Veličina kruga određuje prečnik; kratak dodir postavlja uobičajenu veličinu.',
-  signal: 'Dodirnite centar raskrsnice da postavite semafor.',
-  stop: 'Dodirnite ulicu da postavite ili skinete znak STOP.',
-  yield: 'Dodirnite ulicu da postavite ili skinete znak „Ustupi prvenstvo“.',
-  crosswalk: 'Dodirnite ulicu da dodate ili uklonite pešački prelaz.',
-  erase: 'Dodirnite ulicu da je obrišete, ili centar da uklonite semafor, kružni tok i znakove.',
+  select: 'Tap a street or the centre of the intersection to see and change its settings. Drag to move the map.',
+  road: 'Drag outwards from the intersection. A street always connects to the intersection. To move the map, pick "Select".',
+  roundabout: 'Draw a circle around the intersection. Its size sets the diameter; a short tap places the usual size.',
+  signal: 'Tap the centre of the intersection to place a signal.',
+  stop: 'Tap a street to add or remove a STOP sign.',
+  yield: 'Tap a street to add or remove a "Give way" sign.',
+  crosswalk: 'Tap a street to add or remove a pedestrian crossing.',
+  erase: 'Tap a street to erase it, or the centre to remove the signal, roundabout and signs.',
 };
 const legById = (id) => state.newLegs.find((n) => n.id === id) || state.scene.approaches.find((x) => x.id === id);
 
@@ -479,7 +479,7 @@ function setTool(t) {
   if (t === 'road') armStroke('road');
   if (t === 'roundabout') armStroke('roundabout');
 }
-// alati koji se crtaju potezom: posle svakog poteza alat ostaje aktivan
+// stroke tools: the tool stays active after each stroke
 function armStroke(kind) {
   if (state.tool !== kind || $('#palette').hidden) return;
   const done = (pts) => {
@@ -490,8 +490,8 @@ function armStroke(kind) {
 }
 $$('#palette button[data-tool]').forEach((b) => b.addEventListener('click', () => { closePops(); setTool(b.dataset.tool); }));
 
-// --- meniji: znakovi i gotova rešenja
-let signCat = 'prvenstvo';
+// --- menus: signs and preset designs
+let signCat = 'priority';
 function closePops() { $$('.pop').forEach((p) => (p.hidden = true)); $$('#palette [data-menu]').forEach((b) => b.classList.remove('open')); }
 function openPop(which) {
   const pop = which === 'signs' ? $('#popSigns') : $('#popSolutions');
@@ -505,7 +505,7 @@ function openPop(which) {
 $$('#palette [data-menu]').forEach((b) => b.addEventListener('click', () => openPop(b.dataset.menu)));
 document.addEventListener('keydown', (e) => { if (e.key === 'Escape') closePops(); });
 function renderSignMenu() {
-  $('#signTabs').innerHTML = SIGN_CATS.map((c) => `<button type="button" data-cat="${c.key}" class="${c.key === signCat ? 'on' : ''}" title="${c.key}" aria-label="${c.key}">${signSVG(c.ico)}</button>`).join('');
+  $('#signTabs').innerHTML = SIGN_CATS.map((c) => `<button type="button" data-cat="${c.key}" class="${c.key === signCat ? 'on' : ''}" title="${c.label}" aria-label="${c.label}">${signSVG(c.ico)}</button>`).join('');
   $$('#signTabs button').forEach((b) => b.addEventListener('click', () => { signCat = b.dataset.cat; renderSignMenu(); }));
   $('#signGrid').innerHTML = SIGNS.filter((x) => x.cat === signCat).map((x) => `<button type="button" data-k="${x.key}" class="${state.tool === 'sign' && state.signKey === x.key ? 'on' : ''}" title="${esc(x.name)}" aria-label="${esc(x.name)}">${signSVG(x.key)}${x.fx ? '<i class="fx"></i>' : ''}</button>`).join('');
   const nm = $('#signName'); nm.textContent = SIGN_BY_KEY[state.signKey]?.name || '';
@@ -531,14 +531,14 @@ function renderSolutions() {
 }
 $('#signIco').innerHTML = signSVG(state.signKey);
 
-// postavljanje znaka na ulicu; ponovni dodir istim znakom ga skida
+// place a sign on a street; tapping again with the same sign removes it
 function placeSign(a, k) {
   const s = SIGN_BY_KEY[k]; if (!s) return;
   const fx = s.fx || {};
   if (fx.sign) return toggleSign(a, fx.sign);
   const list = (state.legSigns[a.id] || []).slice();
   if (list.includes(k)) { removeLegSign(a.id, k); return; }
-  // na jednoj ulici važi samo jedno ograničenje brzine i jedan obavezan smer
+  // a street holds only one speed limit and one mandatory direction
   const same = (x) => (fx.speed && SIGN_BY_KEY[x]?.fx?.speed) || (fx.only && SIGN_BY_KEY[x]?.fx?.only);
   const next = [...list.filter((x) => !same(x)), k].slice(-5);
   state.legSigns[a.id] = next;
@@ -571,13 +571,13 @@ function syncKey() {
   }
   return state.prKey;
 }
-// id-jevi krakova predloga u redosledu u kom ih simulacija numeriše
+// proposal leg ids in the order the simulation numbers them
 const designIds = () => [
   ...state.scene.approaches.filter((a) => !state.edits[a.id]?.removed).map((a) => ({ ...a, ...(state.edits[a.id] || {}) })).filter((a) => a.lanesIn + a.lanesOut > 0),
   ...state.newLegs,
 ].map((a) => a.id);
 
-// predlog počinje kao kopija postojećeg stanja; projektant ga zatim menja ili briše
+// the proposal starts as a copy of the existing layout; the designer then edits or erases it
 function initProposalFromExisting() {
   state.edits = {}; state.newLegs = []; state.signs = {}; state.legSigns = {}; state.sel = null;
   const ex = exDesign();
@@ -625,13 +625,13 @@ function select(id) {
 function setControl(c) {
   const hadSigns = Object.keys(state.signs).length > 0;
   state.prControl = c; state.signs = {}; delete state.prParams.greens;
-  if (c === 'signal') toast('Semafor');
-  if (c === 'roundabout') toast(`Kružni tok ⌀ ${2 * state.prParams.radius} m`);
+  if (c === 'signal') toast('Traffic signal');
+  if (c === 'roundabout') toast(`Roundabout ⌀ ${2 * state.prParams.radius} m`);
   state.sel = 'node';
   changedDesign();
 }
 function toggleSign(a, kind) {
-  if (state.prControl !== 'none') { toast(`${state.prControl === 'signal' ? 'Semafor' : 'Kružni tok'} uklonjen`); state.prControl = 'none'; }
+  if (state.prControl !== 'none') { toast(`${state.prControl === 'signal' ? 'Signal' : 'Roundabout'} removed`); state.prControl = 'none'; }
   if (state.signs[a.id] === kind) delete state.signs[a.id]; else state.signs[a.id] = kind;
   state.sel = a.id;
   changedDesign();
@@ -645,8 +645,8 @@ function eraseLeg(id) {
   changedDesign();
 }
 function eraseNode() {
-  if (state.prControl !== 'none') { toast(`${state.prControl === 'signal' ? 'Semafor' : 'Kružni tok'} uklonjen`); state.prControl = 'none'; }
-  else if (Object.keys(state.signs).length || Object.keys(state.legSigns).length) { state.signs = {}; state.legSigns = {}; toast('Znakovi uklonjeni'); }
+  if (state.prControl !== 'none') { toast(`${state.prControl === 'signal' ? 'Signal' : 'Roundabout'} removed`); state.prControl = 'none'; }
+  else if (Object.keys(state.signs).length || Object.keys(state.legSigns).length) { state.signs = {}; state.legSigns = {}; toast('Signs removed'); }
   else return;
   changedDesign();
 }
@@ -686,7 +686,7 @@ function hitTest(ll) {
   return best ? { leg: best.id, side: best.side, k: best.k } : null;
 }
 
-// --- komponente traka: dodaj/ukloni traku, trake za skretanje (sa dužinom), strelice, brzina
+// --- lane components: add/remove a lane, turn bays (with length), arrows, speed
 const ARROW_CYCLE = ['T', 'L', 'R', 'LT', 'TR', 'LTR', 'LR'];
 const SPEEDS = [30, 40, 50, 60, 70, 80];
 const BAY_LEN = [30, 60, 90, 120];
@@ -700,11 +700,11 @@ function laneTool(t, a, hit) {
   const turns = v.turns.map((x) => x.slice()), bays = v.bays.slice();
   const k = hit.k ?? (hit.side === 'in' ? turns.length - 1 : 0);
   if (t === 'laneAdd') {
-    if (hit.side === 'out') return v.lanesOut >= 5 ? toast('Najviše 5 traka') : setEdit(a, { lanesOut: v.lanesOut + 1 });
-    if (turns.length >= 6) return toast('Najviše 6 traka');
+    if (hit.side === 'out') return v.lanesOut >= 5 ? toast('Maximum 5 lanes') : setEdit(a, { lanesOut: v.lanesOut + 1 });
+    if (turns.length >= 6) return toast('Maximum 6 lanes');
     if (!turns.length) return laneSet(a, [['L', 'T', 'R']], [0]);
     let at = Math.min(k + 1, turns.length);
-    if (at === turns.length && turns[at - 1].includes('L') && turns.length > 0) at -= 1; // nova traka ne preuzima levo skretanje
+    if (at === turns.length && turns[at - 1].includes('L') && turns.length > 0) at -= 1; // the new lane does not take over the left turn
     if (at === 0 && turns[0]?.includes('R')) at = 1;
     turns.splice(at, 0, ['T']); bays.splice(at, 0, 0);
     return laneSet(a, turns, bays);
@@ -715,7 +715,7 @@ function laneTool(t, a, hit) {
       return setEdit(a, { lanesOut: v.lanesOut - 1 });
     }
     if (turns.length <= 1) {
-      if (activeLegs().filter((x) => x.lanesIn > 0).length <= 2 || !v.lanesOut) return toast('Nije moguće');
+      if (activeLegs().filter((x) => x.lanesIn > 0).length <= 2 || !v.lanesOut) return toast('Not possible');
       return setEdit(a, { lanesIn: 0, turns: [], bays: undefined });
     }
     const gone = turns.splice(k, 1)[0]; bays.splice(k, 1);
@@ -724,12 +724,12 @@ function laneTool(t, a, hit) {
   }
   if (t === 'bayL' || t === 'bayR') {
     const left = t === 'bayL', m = left ? 'L' : 'R';
-    if (hit.side === 'in' && hit.k != null && bays[hit.k] > 0 && turns[hit.k].join('') === m) { // dodir na postojeću: menja dužinu
+    if (hit.side === 'in' && hit.k != null && bays[hit.k] > 0 && turns[hit.k].join('') === m) { // tapping an existing bay cycles its length
       bays[hit.k] = BAY_LEN[(BAY_LEN.indexOf(bays[hit.k]) + 1) % BAY_LEN.length] || 60;
       toast(`${bays[hit.k]} m`);
       return laneSet(a, turns, bays);
     }
-    if (turns.length >= 6) return toast('Najviše 6 traka');
+    if (turns.length >= 6) return toast('Maximum 6 lanes');
     const rest = turns.map((x) => x.filter((y) => y !== m));
     rest.forEach((x) => { if (!x.length) x.push('T'); });
     if (left) { rest.push([m]); bays.push(60); } else { rest.unshift([m]); bays.unshift(50); }
@@ -747,7 +747,7 @@ function laneTool(t, a, hit) {
     return setEdit(a, { speed: sp });
   }
   if (t === 'rightArrow') {
-    if (state.prControl !== 'signal') return toast('Samo uz semafor');
+    if (state.prControl !== 'signal') return toast('Only with a traffic signal');
     return setEdit(a, { rightArrow: !v.rightArrow });
   }
 }
@@ -777,7 +777,7 @@ function renderDesign() {
   if (state.sel && state.sel !== 'node' && !legById(state.sel)) state.sel = null;
   renderNode();
   renderLegs();
-  // panel prikazuje samo ono što je izabrano
+  // the panel shows only what is selected
   const sel = state.sel;
   $('#inspector').hidden = !sel;
   $('#nodeCard').hidden = sel !== 'node';
@@ -787,46 +787,46 @@ function renderDesign() {
 }
 
 const CONTROL_TEXT = {
-  'none': 'Bez semafora i znakova',
-  'priority-stop': 'Znakovi na sporednim ulicama',
-  'priority-yield': 'Znakovi na sporednim ulicama',
-  'allstop': 'STOP na svim ulicama',
+  'none': 'No signal or signs',
+  'priority-stop': 'Signs on the minor streets',
+  'priority-yield': 'Signs on the minor streets',
+  'allstop': 'STOP on every street',
 };
 function renderNode() {
   const box = $('#nodeCard'), k = state.prKey, p = state.prParams;
   const sel = state.sel === 'node';
   let html = `<div class="node-head ${sel ? 'sel' : ''}"><span class="node-ico">${icon(state.prControl === 'signal' ? 'i-signal' : state.prControl === 'roundabout' ? 'i-round1' : 'i-stop')}</span>
-    <div><b>Raskrsnica</b><span>${state.prControl === 'signal' ? (p.actuated ? 'Semafor, adaptivni' : 'Semafor, fiksni plan') : state.prControl === 'roundabout' ? `Kružni tok, ${p.ringLanes > 1 ? '2 trake' : '1 traka'}` : CONTROL_TEXT[k]}</span></div></div>`;
+    <div><b>Intersection</b><span>${state.prControl === 'signal' ? (p.actuated ? 'Signal, actuated' : 'Signal, fixed time') : state.prControl === 'roundabout' ? `Roundabout, ${p.ringLanes > 1 ? '2 lanes' : '1 lane'}` : CONTROL_TEXT[k]}</span></div></div>`;
   if (state.prControl === 'roundabout') {
     const r = p.radius || 16;
-    html += `<label>Upisani prečnik: <b id="rVal" class="num">${2 * r} m</b>
+    html += `<label>Inscribed diameter: <b id="rVal" class="num">${2 * r} m</b>
       <input type="range" id="pRadius" min="10" max="40" step="1" value="${r}"></label>
-      <div class="fields"><label>Trake u krugu <span class="seg" id="pRing"><button type="button" data-v="1" class="${p.ringLanes > 1 ? '' : 'on'}">1</button><button type="button" data-v="2" class="${p.ringLanes > 1 ? 'on' : ''}">2</button></span></label></div>
+      <div class="fields"><label>Circulating lanes <span class="seg" id="pRing"><button type="button" data-v="1" class="${p.ringLanes > 1 ? '' : 'on'}">1</button><button type="button" data-v="2" class="${p.ringLanes > 1 ? 'on' : ''}">2</button></span></label></div>
 `;
   } else if (state.prControl === 'signal') {
     html += `<div class="fields">
-        <label class="grow">Rad semafora <select id="pCtl"><option value="fixed">Fiksni plan</option><option value="actuated">Adaptivni (detektori)</option></select></label>
-        <label>Ciklus, s <input type="number" id="pCycle" min="30" max="180" placeholder="auto" value="${typeof p.cycle === 'number' ? p.cycle : ''}"></label></div>
-      <div class="fields"><label class="grow">Faze <select id="pPhasing">
-          <option value="two">2 faze, levo uz propuštanje</option>
-          <option value="protLeft">4 faze, zaštićeno levo</option>
-          <option value="split">Svaka ulica posebno</option></select></label></div>
-      <div class="fields"><label class="grow">Pešaci <select id="pPed">
-        <option value="concurrent">Zajedno sa vozilima koja ne seku prelaz</option>
-        <option value="exclusive">Posebna pešačka faza (sva vozila stoje)</option></select></label></div>
-      <label class="check"><input type="checkbox" id="pLeftBay" ${p.leftBay ? 'checked' : ''}> Posebna traka za levo skretanje na svakoj ulici</label>
-      <div class="sub">Zeleno po fazama, s</div>
+        <label class="grow">Signal operation <select id="pCtl"><option value="fixed">Fixed time</option><option value="actuated">Actuated (detectors)</option></select></label>
+        <label>Cycle, s <input type="number" id="pCycle" min="30" max="180" placeholder="auto" value="${typeof p.cycle === 'number' ? p.cycle : ''}"></label></div>
+      <div class="fields"><label class="grow">Phases <select id="pPhasing">
+          <option value="two">2 phases, permitted left</option>
+          <option value="protLeft">4 phases, protected left</option>
+          <option value="split">Each street separately</option></select></label></div>
+      <div class="fields"><label class="grow">Pedestrians <select id="pPed">
+        <option value="concurrent">With vehicles that don't cross their path</option>
+        <option value="exclusive">Exclusive pedestrian phase (all vehicles stop)</option></select></label></div>
+      <label class="check"><input type="checkbox" id="pLeftBay" ${p.leftBay ? 'checked' : ''}> Dedicated left-turn lane on every street</label>
+      <div class="sub">Green per phase, s</div>
       <div id="phaseTable"></div>
 `;
   } else {
     const legs = activeLegs().filter((a) => a.lanesIn > 0);
-    const list = legs.filter((a) => state.signs[a.id]).map((a) => `${compass(a.bearing)}: ${state.signs[a.id] === 'stop' ? 'STOP' : 'ustupi'}`).join(', ');
+    const list = legs.filter((a) => state.signs[a.id]).map((a) => `${compass(a.bearing)}: ${state.signs[a.id] === 'stop' ? 'STOP' : 'give way'}`).join(', ');
     html += k === 'none'
       ? ''
       : `<p class="hint">${esc(list)}</p>`;
   }
   html += `<div class="btn-row" style="margin-top:10px">
-    ${state.prControl !== 'none' || Object.keys(state.signs).length ? `<button type="button" class="btn ghost" id="btnClearNode">${icon('i-trash')}Ukloni ${state.prControl === 'signal' ? 'semafor' : state.prControl === 'roundabout' ? 'kružni tok' : 'znakove'}</button>` : ''}
+    ${state.prControl !== 'none' || Object.keys(state.signs).length ? `<button type="button" class="btn ghost" id="btnClearNode">${icon('i-trash')}Remove ${state.prControl === 'signal' ? 'signal' : state.prControl === 'roundabout' ? 'roundabout' : 'signs'}</button>` : ''}
     </div>`;
   box.innerHTML = html;
   const on = (id, ev, fn) => { const el = $(id); if (el) el.addEventListener(ev, fn); };
@@ -851,9 +851,9 @@ function renderPhaseTable() {
   const box = $('#phaseTable'); if (!box) return;
   let ctrl;
   try { ctrl = new Simulation(curScene(), prDesign(), {}).controller; } catch { box.innerHTML = ''; return; }
-  box.innerHTML = `<table class="tbl phase-table"><tbody>${ctrl.phases.map((ph, i) => `<tr><td>${i + 1}. ${esc(ph.name)}${ph.pedMin ? `<small>pešaci: najmanje ${ph.pedMin} s</small>` : ''}</td><td><input type="number" min="5" max="120" data-i="${i}" value="${p.greens ? ph.green : ''}" placeholder="${ph.green}"></td></tr>`).join('')}
-    <tr><td>Ciklus (sa žutim i sve-crvenim)</td><td class="num"><b>${ctrl.cycle} s</b></td></tr></tbody></table>
-    ${p.greens ? '<button class="btn ghost" id="resetGreens">Vrati proračun po Websteru</button>' : ''}`;
+  box.innerHTML = `<table class="tbl phase-table"><tbody>${ctrl.phases.map((ph, i) => `<tr><td>${i + 1}. ${esc(ph.name)}${ph.pedMin ? `<small>pedestrians: at least ${ph.pedMin} s</small>` : ''}</td><td><input type="number" min="5" max="120" data-i="${i}" value="${p.greens ? ph.green : ''}" placeholder="${ph.green}"></td></tr>`).join('')}
+    <tr><td>Cycle (incl. amber and all-red)</td><td class="num"><b>${ctrl.cycle} s</b></td></tr></tbody></table>
+    ${p.greens ? '<button class="btn ghost" id="resetGreens">Back to Webster timings</button>' : ''}`;
   box.querySelectorAll('input').forEach((inp) => inp.addEventListener('change', () => {
     const g = ctrl.phases.map((ph, i) => (p.greens ? p.greens[i] : ph.green) ?? ph.green);
     const v = +inp.value;
@@ -874,7 +874,7 @@ function drawCircleDone(pts) {
   setControl('roundabout');
 }
 
-// --- ulice u predlogu: trake, strelice, znak, prelaz, dopunska strelica
+// --- streets in the proposal: lanes, arrows, sign, crossing, supplementary arrow
 function defaultTurns(n) {
   const t = [];
   for (let k = 0; k < n; k++) {
@@ -921,31 +921,31 @@ function renderLegs() {
       <div class="lane"><span class="num">${idx + 1}</span>
         <span class="seg" data-k="${k}">${['L', 'T', 'R'].map((m) => `<button type="button" data-m="${m}" class="${t.includes(m) ? 'on' : ''}" aria-pressed="${t.includes(m)}">${MOVE_NAME[m]}</button>`).join('')}</span>
         ${v.bays[k] ? `<label class="bay"><input type="number" min="15" max="250" step="5" data-bay="${k}" value="${v.bays[k]}"> m</label>` : ''}</div>`).join('');
-    const tags = [a.isNew ? 'nova' : changed ? 'izmenjena' : 'postojeća', signs && sign ? (sign === 'stop' ? 'STOP' : 'ustupi') : '', v.crosswalk?.on ? 'prelaz' : '', signal && v.rightArrow ? 'strelica desno' : ''].filter(Boolean).join(' · ');
+    const tags = [a.isNew ? 'new' : changed ? 'modified' : 'existing', signs && sign ? (sign === 'stop' ? 'STOP' : 'give way') : '', v.crosswalk?.on ? 'crossing' : '', signal && v.rightArrow ? 'right arrow' : ''].filter(Boolean).join(' · ');
     return `<details class="row ${a.isNew ? 'isnew' : ''} ${state.sel === a.id ? 'sel' : ''}" data-id="${esc(a.id)}" ${state.sel === a.id ? 'open' : ''}>
-      <summary><span class="dir">${compass(a.bearing)}</span><span class="nm"><b>${esc(a.name) || 'Bez naziva'}</b><span>${tags}</span></span><span class="vol num">${v.lanesIn}<small>ul. traka</small></span><svg class="chev"><use href="#i-chevron"/></svg></summary>
+      <summary><span class="dir">${compass(a.bearing)}</span><span class="nm"><b>${esc(a.name) || 'Unnamed'}</b><span>${tags}</span></span><span class="vol num">${v.lanesIn}<small>lanes in</small></span><svg class="chev"><use href="#i-chevron"/></svg></summary>
       <div class="row-body">
         <div class="fields">
-          <label>Ulazne trake <span class="stepper" data-f="lanesIn"><button type="button" data-d="-1" aria-label="Manje">${icon('i-minus')}</button><span>${v.lanesIn}</span><button type="button" data-d="1" aria-label="Više">${icon('i-plus')}</button></span></label>
-          <label>Izlazne trake <span class="stepper" data-f="lanesOut"><button type="button" data-d="-1" aria-label="Manje">${icon('i-minus')}</button><span>${v.lanesOut}</span><button type="button" data-d="1" aria-label="Više">${icon('i-plus')}</button></span></label>
-          <label>Brzina, km/h <input type="number" min="10" max="130" data-f="speed" value="${v.speed}"></label>
+          <label>Lanes in <span class="stepper" data-f="lanesIn"><button type="button" data-d="-1" aria-label="Fewer">${icon('i-minus')}</button><span>${v.lanesIn}</span><button type="button" data-d="1" aria-label="More">${icon('i-plus')}</button></span></label>
+          <label>Lanes out <span class="stepper" data-f="lanesOut"><button type="button" data-d="-1" aria-label="Fewer">${icon('i-minus')}</button><span>${v.lanesOut}</span><button type="button" data-d="1" aria-label="More">${icon('i-plus')}</button></span></label>
+          <label>Speed, km/h <input type="number" min="10" max="130" data-f="speed" value="${v.speed}"></label>
         </div>
-        ${v.lanesIn ? `<div class="sub">Trake</div><div class="lanes">${lanesUI}</div>` : ''}
-        ${a.isNew ? `<div class="fields"><label>Naziv <input type="text" data-f="name" value="${esc(a.name)}"></label><label>Protok, voz/h <input type="number" min="0" step="10" data-f="volume" value="${Math.round(a.volume * profile()[state.hour] / (profile()[baseHour()] || 1))}"></label>
-          <label>Levo / pravo / desno, % <span class="split"><input type="number" data-f="sL" value="${a.split.L}"><input type="number" data-f="sT" value="${a.split.T}"><input type="number" data-f="sR" value="${a.split.R}"></span></label></div>` : ''}
+        ${v.lanesIn ? `<div class="sub">Lanes</div><div class="lanes">${lanesUI}</div>` : ''}
+        ${a.isNew ? `<div class="fields"><label>Name <input type="text" data-f="name" value="${esc(a.name)}"></label><label>Flow, veh/h <input type="number" min="0" step="10" data-f="volume" value="${Math.round(a.volume * profile()[state.hour] / (profile()[baseHour()] || 1))}"></label>
+          <label>Left / through / right, % <span class="split"><input type="number" data-f="sL" value="${a.split.L}"><input type="number" data-f="sT" value="${a.split.T}"><input type="number" data-f="sR" value="${a.split.R}"></span></label></div>` : ''}
         ${(signs && sign) || (state.legSigns[a.id] || []).length ? `<div class="leg-signs">${signs && sign ? `<button type="button" data-rmprio title="${esc(SIGN_BY_KEY[sign].name)}">${signSVG(sign)}<i>×</i></button>` : ''}${(state.legSigns[a.id] || []).map((k) => `<button type="button" data-rmsign="${k}" title="${esc(SIGN_BY_KEY[k]?.name)}">${signSVG(k)}<i>×</i></button>`).join('')}</div>` : ''}
-        <label class="check"><input type="checkbox" data-f="cw" ${v.crosswalk?.on ? 'checked' : ''}> Pešački prelaz</label>
-        ${v.crosswalk?.on ? `<div class="fields"><label>Pešaka na sat <input type="number" min="0" step="10" data-f="peds" value="${v.crosswalk.peds || 0}"></label></div>` : ''}
-        ${signal ? `<label class="check"><input type="checkbox" data-f="rightArrow" ${v.rightArrow ? 'checked' : ''}> Zelena strelica</label>` : ''}
+        <label class="check"><input type="checkbox" data-f="cw" ${v.crosswalk?.on ? 'checked' : ''}> Pedestrian crossing</label>
+        ${v.crosswalk?.on ? `<div class="fields"><label>Pedestrians per hour <input type="number" min="0" step="10" data-f="peds" value="${v.crosswalk.peds || 0}"></label></div>` : ''}
+        ${signal ? `<label class="check"><input type="checkbox" data-f="rightArrow" ${v.rightArrow ? 'checked' : ''}> Green right arrow</label>` : ''}
         <div class="btn-row" style="margin-top:8px">
-          <button type="button" class="btn ghost" data-act="erase">${icon('i-trash')}Obriši ulicu</button>
-          ${changed ? '<button type="button" class="btn ghost" data-act="reset">Vrati</button>' : ''}
+          <button type="button" class="btn ghost" data-act="erase">${icon('i-trash')}Erase street</button>
+          ${changed ? '<button type="button" class="btn ghost" data-act="reset">Undo changes</button>' : ''}
         </div>
       </div></details>`;
   };
   $('#legList').innerHTML = active.filter((a) => a.id === state.sel).map(row).join('');
   $('#removedLegs').hidden = !removed.length;
-  $('#removedLegs').innerHTML = removed.length ? `<span class="muted">Obrisane:</span> ${removed.map((a) => `<button type="button" class="chip" data-restore="${esc(a.id)}">↺ ${compass(a.bearing)}</button>`).join(' ')}` : '';
+  $('#removedLegs').innerHTML = removed.length ? `<span class="muted">Erased:</span> ${removed.map((a) => `<button type="button" class="chip" data-restore="${esc(a.id)}">↺ ${compass(a.bearing)}</button>`).join(' ')}` : '';
   $$('#removedLegs [data-restore]').forEach((b) => b.addEventListener('click', () => { const e = { ...state.edits[b.dataset.restore] }; delete e.removed; if (Object.keys(e).length) state.edits[b.dataset.restore] = e; else delete state.edits[b.dataset.restore]; changedDesign(); }));
 
   $$('#legList details').forEach((d) => {
@@ -955,8 +955,8 @@ function renderLegs() {
     d.querySelector('summary').addEventListener('click', (ev) => { ev.preventDefault(); select(null); });
     d.querySelectorAll('.stepper').forEach((s) => s.querySelectorAll('button').forEach((b) => b.addEventListener('click', () => {
       const f = s.dataset.f, n = Math.max(0, Math.min(4, v[f] + +b.dataset.d));
-      if (f === 'lanesIn' && n === 0 && activeLegs().filter((x) => x.lanesIn > 0).length <= 2) return toast('Nije moguće');
-      if (f === 'lanesOut' && n === 0 && v.lanesIn === 0) return toast('Nije moguće');
+      if (f === 'lanesIn' && n === 0 && activeLegs().filter((x) => x.lanesIn > 0).length <= 2) return toast('Not possible');
+      if (f === 'lanesOut' && n === 0 && v.lanesIn === 0) return toast('Not possible');
       const patch = { [f]: n };
       if (f === 'lanesIn') patch.turns = undefined;
       if (f === 'lanesIn' && a.isNew) delete a.turns;
@@ -966,7 +966,7 @@ function renderLegs() {
       const k = +s.dataset.k, m = b.dataset.m;
       const turns = v.turns.map((t) => t.slice());
       turns[k] = turns[k].includes(m) ? turns[k].filter((x) => x !== m) : [...turns[k], m].sort((x, y) => 'LTR'.indexOf(x) - 'LTR'.indexOf(y));
-      if (!turns[k].length) return toast('Nije moguće');
+      if (!turns[k].length) return toast('A lane needs at least one direction');
       setEdit(a, { turns });
     })));
     d.querySelectorAll('[data-rmprio]').forEach((b) => b.addEventListener('click', () => { delete state.signs[id]; changedDesign(); }));
@@ -1000,21 +1000,21 @@ const activeLegs = () => [...state.scene.approaches.filter((a) => !state.edits[a
 $('#btnResetDesign').addEventListener('click', () => { initProposalFromExisting(); changedDesign(); });
 $('#btnEraseAll2').addEventListener('click', eraseAll);
 
-// nova ulica: uvek se spaja sa centrom raskrsnice. Ako je nacrtana preko obrisane postojeće ulice,
-// preuzima njen saobraćaj (brojanje), pa poređenje ostaje na istim podacima.
+// new street: always connects to the centre of the intersection. If drawn over an erased existing street,
+// it takes over that street's traffic (counts), so the comparison stays on the same data.
 function newLegDone(pts) {
   let xy = pts.map((p) => state.proj.toXY(p.lat, p.lng));
   if (Math.hypot(...xy[0]) > Math.hypot(...xy[xy.length - 1])) xy.reverse();
-  if (Math.hypot(...xy[0]) > 60) return toast('Počnite u centru');
+  if (Math.hypot(...xy[0]) > 60) return toast('Start at the intersection');
   xy = xy.filter((p) => Math.hypot(p[0], p[1]) > 10);
-  if (xy.length < 2 || polylineLength(xy) < 15) return toast('Prekratko');
+  if (xy.length < 2 || polylineLength(xy) < 15) return toast('Too short');
   const path = [[0, 0], ...xy];
   const L0 = polylineLength(path);
   if (L0 < 320) { const e = pointAt(path, L0); path.push([e[0] + Math.cos(e[2]) * (320 - L0), e[1] + Math.sin(e[2]) * (320 - L0)]); }
   const p40 = pointAt(path, 40);
   const bearing = Math.round((bearingOfXY(p40[0], p40[1]) + 360) % 360);
   const near = activeLegs().find((a) => Math.abs(norm180(a.bearing - bearing)) < 25);
-  if (near) return toast('Ulica već postoji');
+  if (near) return toast('A street already exists there');
   const old = state.scene.approaches.filter((a) => state.edits[a.id]?.removed && Math.abs(norm180(a.bearing - bearing)) < 30)
     .sort((x, y) => Math.abs(norm180(x.bearing - bearing)) - Math.abs(norm180(y.bearing - bearing)))[0];
   if (old) {
@@ -1024,7 +1024,7 @@ function newLegDone(pts) {
     return;
   }
   const n = state.newLegs.length + 1;
-  const leg = { id: `n${Date.now().toString(36)}${n}`, name: `Nova ulica ${n}`, bearing, path, lanesIn: 1, lanesOut: 1, speed: 40, volume: 150, split: { L: 30, T: 40, R: 30 }, heavy: 0.03, highway: 'residential', isNew: true, source: 'nova ulica' };
+  const leg = { id: `n${Date.now().toString(36)}${n}`, name: `New street ${n}`, bearing, path, lanesIn: 1, lanesOut: 1, speed: 40, volume: 150, split: { L: 30, T: 40, R: 30 }, heavy: 0.03, highway: 'residential', isNew: true, source: 'new street' };
   state.newLegs.push(leg); state.sel = leg.id;
   changedDesign();
 }
@@ -1041,12 +1041,12 @@ function renderAdvice() {
   } catch (e) { console.error(e); }
   const ico = { warn: 'i-warn', tip: 'i-info', info: 'i-info', ok: 'i-check' };
   const nWarn = list.filter((x) => x.lvl === 'warn').length;
-  $('#adviceCount').textContent = nWarn ? `${nWarn} upozorenj${nWarn === 1 ? 'e' : 'a'}` : '';
-  if (!list.some((x) => x.lvl === 'warn' || x.lvl === 'tip')) list.push({ lvl: 'ok', t: 'Nema očiglednih problema', d: 'Proverite rešenje simulacijom.' });
+  $('#adviceCount').textContent = nWarn ? `${nWarn} warning${nWarn === 1 ? '' : 's'}` : '';
+  if (!list.some((x) => x.lvl === 'warn' || x.lvl === 'tip')) list.push({ lvl: 'ok', t: 'No obvious problems', d: 'Check the design with a simulation.' });
   $('#adviceList').innerHTML = list.map((x) => `<li class="${x.lvl}">${icon(ico[x.lvl])}<div><b>${esc(x.t)}</b><p>${esc(x.d)}</p></div></li>`).join('');
 }
 
-// --- period simulacije
+// --- simulation period
 (() => {
   const opts = Array.from({ length: 24 }, (_, h) => `<option value="${h}">${String(h).padStart(2, '0')}:00</option>`).join('');
   $('#rangeFrom').innerHTML = opts; $('#rangeTo').innerHTML = opts;
@@ -1058,7 +1058,7 @@ function renderAdvice() {
   });
 })();
 
-// ------------------------------------------------------------------ simulacija (Web Worker)
+// ------------------------------------------------------------------ simulation (Web Worker)
 let worker = null, jobId = 0;
 function simulate(scene, design, opts, reps, onProgress) {
   return new Promise((resolve, reject) => {
@@ -1071,15 +1071,15 @@ function simulate(scene, design, opts, reps, onProgress) {
       else { worker.removeEventListener('message', h); e.data.error ? reject(new Error(e.data.error)) : resolve(e.data.result); }
     };
     worker.addEventListener('message', h);
-    worker.onerror = (err) => { worker = null; reject(new Error('Greška u pozadinskoj simulaciji: ' + (err.message || ''))); };
+    worker.onerror = (err) => { worker = null; reject(new Error('Background simulation error: ' + (err.message || ''))); };
     worker.postMessage({ id, scene, design, opts, reps });
   });
 }
 
 $('#btnSimulate').addEventListener('click', async () => {
   stopAnim();
-  if (designIds().length < 3) return toast('Najmanje 3 ulice');
-  if (activeLegs().filter((a) => a.lanesIn > 0).length < 2) return toast('Nije moguće');
+  if (designIds().length < 3) return toast('At least 3 streets are needed');
+  if (activeLegs().filter((a) => a.lanesIn > 0).length < 2) return toast('At least 2 streets need inbound lanes');
   setTool('select');
   const btn = $('#btnSimulate'), pg = $('#simProgress');
   btn.disabled = true; pg.hidden = false;
@@ -1099,24 +1099,24 @@ $('#btnSimulate').addEventListener('click', async () => {
     for (const h of hours) {
       const sc = curScene(h);
       const tag = hours.length > 1 ? `${hourLabel(h)}:` : '';
-      const ex = await simulate(sc, exDesign(), opts, reps, prog(`${tag} postojeće`)); done++;
-      const pr = await simulate(sc, prDesign(h), opts, reps, prog(`${tag} predlog`)); done++;
+      const ex = await simulate(sc, exDesign(), opts, reps, prog(`${tag} existing`)); done++;
+      const pr = await simulate(sc, prDesign(h), opts, reps, prog(`${tag} proposal`)); done++;
       hourly.push({ h, ex, pr });
     }
-    // prikazuje se sat sa najvećim zahtevom (merodavan za projektovanje)
+    // show the hour with the highest demand (the design hour)
     const main = hourly.reduce((m, x) => (x.ex.total.demand > m.ex.total.demand ? x : m), hourly[0]);
     const sc = curScene(main.h);
     state.results = {
       ex: main.ex, pr: main.pr, hour: main.h, hourly: hourly.length > 1 ? hourly : null,
       analytic: { ex: analyticVC(sc, exDesign()), pr: analyticVC(sc, prDesign(main.h)) },
-      exType: exDesign().type, prType: prDesign().type, exLabel: DESIGN_LABEL[state.exKey], prLabel: state.prControl === 'none' && state.prKey.startsWith('priority') ? 'Znakovi na sporednim ulicama' : DESIGN_LABEL[state.prKey],
+      exType: exDesign().type, prType: prDesign().type, exLabel: DESIGN_LABEL[state.exKey], prLabel: state.prControl === 'none' && state.prKey.startsWith('priority') ? 'Signs on the minor streets' : DESIGN_LABEL[state.prKey],
       reliability: reliability(sc), at: new Date().toISOString(),
       bearings: Object.fromEntries([...curScene().approaches.map((x) => [x.id, state.edits[x.id]?.bearing ?? x.bearing]), ...state.newLegs.map((x) => [x.id, x.bearing])]),
     };
     renderReport($('#report'), state.results);
     enableSteps(4); goStep(4);
   } catch (e) {
-    console.error(e); toast('Greška u simulaciji: ' + e.message, 6000);
+    console.error(e); toast('Simulation error: ' + e.message, 6000);
   } finally { btn.disabled = false; pg.hidden = true; bar.style.width = '0'; }
 });
 
@@ -1128,7 +1128,7 @@ function analyticVC(scene, design) {
   return out;
 }
 
-// ------------------------------------------------------------------ animacija
+// ------------------------------------------------------------------ animation
 let anim = null;
 function startAnim(which) {
   stopAnim();
@@ -1157,7 +1157,7 @@ function tick(now) {
     const s = anim.sim, t = Math.floor(s.t);
     $('#animClock').textContent = `${String(Math.floor(t / 60)).padStart(2, '0')}:${String(t % 60).padStart(2, '0')}`;
     const q = s.aps.reduce((x, a) => x + (a.queueV || 0), 0);
-    $('#animStats').textContent = `${anim.which === 'existing' ? 'Postojeće' : 'Predlog'} · u mreži ${s.vehicles.length} · u redu ${q}`;
+    $('#animStats').textContent = `${anim.which === 'existing' ? 'Existing' : 'Proposal'} · on network ${s.vehicles.length} · queued ${q}`;
   }
   requestAnimationFrame(tick);
 }
@@ -1172,15 +1172,15 @@ $$('[data-anim]').forEach((b) => b.addEventListener('click', () => startAnim(b.d
 $('#animPlay').addEventListener('click', () => { if (!anim) return; anim.playing = !anim.playing; $('#animPlay').innerHTML = icon(anim.playing ? 'i-pause' : 'i-play'); });
 $('#animClose').addEventListener('click', stopAnim);
 
-// ------------------------------------------------------------------ izvoz i projekat
+// ------------------------------------------------------------------ export and project
 function download(name, text, type) {
   const a = document.createElement('a');
   a.href = URL.createObjectURL(new Blob([text], { type }));
   a.download = name; a.click();
   setTimeout(() => URL.revokeObjectURL(a.href), 2000);
 }
-$('#btnCSV').addEventListener('click', () => state.results && download('raskrsnica-poredjenje.csv', '﻿' + toCSV(state.results), 'text/csv'));
-$('#btnJSON').addEventListener('click', () => download('raskrsnica-projekat.json', JSON.stringify({
+$('#btnCSV').addEventListener('click', () => state.results && download('intersection-comparison.csv', '﻿' + toCSV(state.results), 'text/csv'));
+$('#btnJSON').addEventListener('click', () => download('intersection-project.json', JSON.stringify({
   version: 3, scene: state.scene, hour: state.hour, exKey: state.exKey, exParams: state.exParams, prKey: state.prKey, prParams: state.prParams, prControl: state.prControl, signs: state.signs, legSigns: state.legSigns,
   edits: state.edits, newLegs: state.newLegs, results: state.results,
 }, null, 1), 'application/json'));
@@ -1191,34 +1191,36 @@ $('#loadProject').addEventListener('change', async (e) => {
   try {
     const j = JSON.parse(await f.text());
     const edits = { ...(j.edits || {}) };
-    for (const [id, n] of Object.entries(j.lanes || {})) edits[id] = { lanesIn: n, ...(edits[id] || {}) }; // projekti iz verzije 1
+    for (const [id, n] of Object.entries(j.lanes || {})) edits[id] = { lanesIn: n, ...(edits[id] || {}) }; // projects from version 1
     Object.assign(state, { exKey: j.exKey, exParams: j.exParams || {}, prKey: j.prKey, prParams: j.prParams || {}, prControl: j.prControl || 'none', signs: j.signs || {}, legSigns: j.legSigns || {}, edits, newLegs: j.newLegs || [], results: j.results || null, hour: j.hour ?? j.scene.baseHour ?? 8, sel: null });
     state.scene = j.scene;
-    if (!j.prControl) applyTemplate(j.prKey || 'roundabout-1'); // projekti iz ranijih verzija
+    if (!j.prControl) applyTemplate(j.prKey || 'roundabout-1'); // projects from earlier versions
     setScene(j.scene, true);
     if (state.results) { renderReport($('#report'), state.results); enableSteps(4); }
-    $('#settings').close(); toast('Otvoreno');
-  } catch (err) { toast('Fajl projekta nije ispravan: ' + err.message); }
+    $('#settings').close(); toast('Project opened');
+  } catch (err) { toast('Invalid project file: ' + err.message); }
 });
 
-// ------------------------------------------------------------------ pretraga, lokacija, podešavanja, pojmovi
+// projects saved by the earlier Serbian-language version use Serbian source tags and compass letters
+
+// ------------------------------------------------------------------ search, location, settings, glossary
 $('#searchForm').addEventListener('submit', async (e) => {
   e.preventDefault();
   const q = $('#searchInput').value.trim(); if (!q) return;
   const ul = $('#searchResults');
   try {
-    const res = await fetch(`${CONFIG.geocodeUrl}?format=json&limit=6&accept-language=sr-Latn&q=${encodeURIComponent(q)}`);
+    const res = await fetch(`${CONFIG.geocodeUrl}?format=json&limit=6&accept-language=en&q=${encodeURIComponent(q)}`);
     const list = await res.json();
-    ul.innerHTML = list.length ? list.map((r, i) => `<li data-i="${i}">${esc(r.display_name)}</li>`).join('') : '<li>Nema rezultata</li>';
+    ul.innerHTML = list.length ? list.map((r, i) => `<li data-i="${i}">${esc(r.display_name)}</li>`).join('') : '<li>No results</li>';
     ul.hidden = false;
     ul.querySelectorAll('li[data-i]').forEach((li) => li.addEventListener('click', () => {
       const r = list[+li.dataset.i]; map.setView([+r.lat, +r.lon], 18); ul.hidden = true;
     }));
-  } catch { toast('Nema veze'); }
+  } catch { toast('No connection'); }
 });
 document.addEventListener('click', (e) => { if (!e.target.closest('#searchForm')) $('#searchResults').hidden = true; });
 $('#btnLocate').addEventListener('click', () => map.locate({ setView: true, maxZoom: 18 }));
-map.on('locationerror', () => toast('Lokacija nije dostupna.'));
+map.on('locationerror', () => toast('Location is not available.'));
 function openSettings() { $('#tomtomKey').value = getTomTomKey(); $('#valueOfTime').value = CONFIG.valueOfTime; $('#settings').showModal(); }
 $('#btnSettings').addEventListener('click', openSettings);
 $('#saveSettings').addEventListener('click', () => {
@@ -1228,11 +1230,11 @@ $('#saveSettings').addEventListener('click', () => {
     if (v > 0) { CONFIG.valueOfTime = v; localStorage.setItem('valueOfTime', String(v)); }
   } catch {}
   if (state.results) renderReport($('#report'), state.results);
-  toast('Sačuvano');
+  toast('Saved');
 });
 $('#glossary').innerHTML = GLOSSARY.map(([t, d]) => `<dt>${t}</dt><dd>${d}</dd>`).join('');
 $('#btnHelp').addEventListener('click', () => $('#help').showModal());
-// video uputstvo: samo pri prvom otvaranju, kasnije dugmetom
+// video tutorial: only on first open, later from the button
 function openTutorial() {
   const d = $('#tutorial'), v = $('#tutorialVideo');
   d.showModal(); v.currentTime = 0; v.play().catch(() => {});
@@ -1241,7 +1243,7 @@ $('#tutorial').addEventListener('close', () => { $('#tutorialVideo').pause(); tr
 $('#btnTutorial').addEventListener('click', openTutorial);
 (() => { let seen = false; try { seen = localStorage.getItem('tutorialSeen') === '1'; } catch {} if (!seen && !navigator.webdriver) setTimeout(openTutorial, 400); })();
 
-// telefon: donji list
+// phone: bottom sheet
 new MutationObserver(() => {
   const p = $('#panel');
   document.body.dataset.sheet = p.classList.contains('collapsed') ? 'collapsed' : p.classList.contains('expanded') ? 'expanded' : 'normal';
