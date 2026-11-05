@@ -2,10 +2,10 @@
   "name": "raskrsnica-lab",
   "version": "1.0.0",
   "private": true,
-  "description": "Redizajn i simulacija raskrsnica na realnim podacima (web/PWA)",
+  "description": "Intersection redesign and simulation on real traffic data (web/PWA)",
   "type": "module",
   "scripts": {
     "start": "npx --yes serve -l 8080 .",
-    "test": "node tests/sim.test.mjs && node tests/osm.test.mjs && node tests/validation.test.mjs && node tests/features.test.mjs"
+    "test": "node tests/sim.test.mjs && node tests/osm.test.mjs && node tests/validation.test.mjs && node tests/features.test.mjs && node tests/counts.test.mjs"
   }
 }
