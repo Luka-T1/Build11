@@ -1,98 +1,98 @@
 {
- "date": "2026-11-22",
+ "date": "2026-12-08",
  "rows": [
   {
-   "name": "vc = 0 voz/h",
+   "name": "vc = 0 veh/h",
    "sim": 1440,
    "hcm": 1380,
    "err": 4.3
   },
   {
-   "name": "vc = 300 voz/h",
+   "name": "vc = 300 veh/h",
    "sim": 977,
    "hcm": 1016,
    "err": -3.9
   },
   {
-   "name": "vc = 600 voz/h",
+   "name": "vc = 600 veh/h",
    "sim": 692,
    "hcm": 748,
    "err": -7.5
   },
   {
-   "name": "vc = 900 voz/h",
+   "name": "vc = 900 veh/h",
    "sim": 529,
    "hcm": 551,
    "err": -4.1
   },
   {
-   "name": "vc = 1200 voz/h",
+   "name": "vc = 1200 veh/h",
    "sim": 374,
    "hcm": 406,
    "err": -7.8
   },
   {
-   "name": "2 trake, vc = 300 voz/h",
+   "name": "2 lanes, vc = 300 veh/h",
    "sim": 1046,
    "hcm": 1100,
    "err": -4.9
   },
   {
-   "name": "2 trake, vc = 800 voz/h",
+   "name": "2 lanes, vc = 800 veh/h",
    "sim": 677,
    "hcm": 719,
    "err": -5.9
   },
   {
-   "name": "ulaz S, vc = 384 voz/h",
+   "name": "entry N, vc = 384 veh/h",
    "sim": 1020,
    "hcm": 933,
    "err": 9.4
   },
   {
-   "name": "ulaz I, vc = 736 voz/h",
+   "name": "entry E, vc = 736 veh/h",
    "sim": 734,
    "hcm": 651,
    "err": 12.7
   },
   {
-   "name": "ulaz J, vc = 373 voz/h",
+   "name": "entry S, vc = 373 veh/h",
    "sim": 1010,
    "hcm": 944,
    "err": 7
   },
   {
-   "name": "ulaz Z, vc = 787 voz/h",
+   "name": "entry W, vc = 787 veh/h",
    "sim": 674,
    "hcm": 618,
    "err": 9
   },
   {
-   "name": "zasićeni tok [voz/h/traci zelenog]",
+   "name": "saturation flow [veh/h/lane of green]",
    "sim": 1757,
    "hcm": 1850,
    "err": -5
   },
   {
-   "name": "glavni tok 0 voz/h",
+   "name": "major flow 0 veh/h",
    "sim": 900,
    "hcm": 900,
    "err": 0
   },
   {
-   "name": "glavni tok 400 voz/h",
+   "name": "major flow 400 veh/h",
    "sim": 537,
    "hcm": 546,
    "err": -1.6
   },
   {
-   "name": "glavni tok 800 voz/h",
+   "name": "major flow 800 veh/h",
    "sim": 329,
    "hcm": 331,
    "err": -0.6
   },
   {
-   "name": "glavni tok 1200 voz/h",
+   "name": "major flow 1200 veh/h",
    "sim": 217,
    "hcm": 201,
    "err": 8.1
