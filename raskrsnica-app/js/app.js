@@ -237,6 +237,7 @@ function focusScene(z) {
   const c = state.scene.center;
   map.setView([c.lat, c.lng], z, { animate: false });
   if (window.innerWidth < 820) map.panBy([0, $('#panel').offsetHeight / 2], { animate: false });
+  else map.panBy([($('#panel').offsetWidth + 12) / 2, 0], { animate: false }); // the panel floats over the map: centre in the visible part
 }
 
 // signs placed on the proposal's streets: drawn beside the right kerb, ahead of the junction
@@ -954,7 +955,7 @@ function renderLegs() {
     const v = legView(a);
     d.querySelector('summary').addEventListener('click', (ev) => { ev.preventDefault(); select(null); });
     d.querySelectorAll('.stepper').forEach((s) => s.querySelectorAll('button').forEach((b) => b.addEventListener('click', () => {
-      const f = s.dataset.f, n = Math.max(0, Math.min(4, v[f] + +b.dataset.d));
+      const f = s.dataset.f, n = Math.max(0, Math.min(f === 'lanesIn' ? 6 : 5, v[f] + +b.dataset.d)); // same limits as the Lane + tool
       if (f === 'lanesIn' && n === 0 && activeLegs().filter((x) => x.lanesIn > 0).length <= 2) return toast('Not possible');
       if (f === 'lanesOut' && n === 0 && v.lanesIn === 0) return toast('Not possible');
       const patch = { [f]: n };
@@ -1187,12 +1188,13 @@ $('#btnJSON').addEventListener('click', () => download('intersection-project.jso
 $('#btnPrint').addEventListener('click', () => window.print());
 $('#btnBack3').addEventListener('click', () => goStep(3));
 $('#loadProject').addEventListener('change', async (e) => {
-  const f = e.target.files[0]; if (!f) return;
+  const f = e.target.files[0]; e.target.value = ''; if (!f) return; // reset so the same file can be opened again
   try {
     const j = JSON.parse(await f.text());
     const edits = { ...(j.edits || {}) };
     for (const [id, n] of Object.entries(j.lanes || {})) edits[id] = { lanesIn: n, ...(edits[id] || {}) }; // projects from version 1
     Object.assign(state, { exKey: j.exKey, exParams: j.exParams || {}, prKey: j.prKey, prParams: j.prParams || {}, prControl: j.prControl || 'none', signs: j.signs || {}, legSigns: j.legSigns || {}, edits, newLegs: j.newLegs || [], results: j.results || null, hour: j.hour ?? j.scene.baseHour ?? 8, sel: null });
+    migrateLegacy(j.scene, j.newLegs);
     state.scene = j.scene;
     if (!j.prControl) applyTemplate(j.prKey || 'roundabout-1'); // projects from earlier versions
     setScene(j.scene, true);
@@ -1202,6 +1204,14 @@ $('#loadProject').addEventListener('change', async (e) => {
 });
 
 // projects saved by the earlier Serbian-language version use Serbian source tags and compass letters
+function migrateLegacy(scene, newLegs = []) {
+  const src = (x = '') => x.replace(/^TomTom procena/, 'TomTom estimate').replace(/^brojanje/, 'count').replace(/^ručni unos/, 'manual entry')
+    .replace(/^procena \(klasa puta\)/, 'estimate (road class)').replace(/^procena/, 'estimate').replace(/^nova ulica$/, 'new street').replace(/ × profil$/, ' × profile');
+  for (const a of [...(scene?.approaches || []), ...newLegs]) {
+    a.source = src(a.source);
+    if (a.bearing != null) a.dirName = compass(a.bearing);
+  }
+}
 
 // ------------------------------------------------------------------ search, location, settings, glossary
 $('#searchForm').addEventListener('submit', async (e) => {
