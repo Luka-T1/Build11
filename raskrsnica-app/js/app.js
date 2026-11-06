@@ -576,3 +576,197 @@ const designIds = () => [
   ...state.scene.approaches.filter((a) => !state.edits[a.id]?.removed).map((a) => ({ ...a, ...(state.edits[a.id] || {}) })).filter((a) => a.lanesIn + a.lanesOut > 0),
   ...state.newLegs,
 ].map((a) => a.id);
+
+// predlog počinje kao kopija postojećeg stanja; projektant ga zatim menja ili briše
+function initProposalFromExisting() {
+  state.edits = {}; state.newLegs = []; state.signs = {}; state.legSigns = {}; state.sel = null;
+  const ex = exDesign();
+  state.prParams = { ...(state.exParams || {}) }; delete state.prParams.greens;
+  if (ex.type === 'roundabout') { state.prControl = 'roundabout'; state.prParams.ringLanes = ex.params.ringLanes; state.prParams.radius = ex.params.radius; }
+  else if (ex.type === 'signal') { state.prControl = 'signal'; state.prParams.actuated = ex.params.control === 'actuated'; }
+  else {
+    state.prControl = 'none';
+    try {
+      const sim = new Simulation(curScene(), ex, {});
+      sim.aps.forEach((a) => { const s = sim.controller.signFor?.(a.idx); if (s && a.lanesIn) state.signs[a.id] = s; });
+    } catch (e) { console.error(e); }
+  }
+  syncKey();
+}
+function applyTemplate(key) {
+  delete state.prParams.greens;
+  if (key.startsWith('roundabout')) {
+    state.prControl = 'roundabout'; state.prParams.ringLanes = key === 'roundabout-2' ? 2 : 1; state.prParams.radius = defaultRadius(key); state.signs = {};
+  } else if (key.startsWith('signal')) {
+    state.prControl = 'signal'; state.prParams.actuated = key === 'signal-actuated'; state.signs = {};
+  } else {
+    state.prControl = 'none'; state.signs = {};
+    const legs = activeLegs().filter((a) => a.lanesIn > 0);
+    if (key === 'allstop') legs.forEach((a) => (state.signs[a.id] = 'stop'));
+    else {
+      try {
+        const sim = new Simulation(curScene(), { type: 'priority', params: { stop: true }, edits: state.edits, newLegs: state.newLegs }, {});
+        sim.aps.forEach((a) => { if (a.lanesIn && !sim.controller.major.has(a.idx)) state.signs[a.id] = key === 'priority-yield' ? 'yield' : 'stop'; });
+      } catch (e) { console.error(e); }
+    }
+  }
+  syncKey();
+}
+
+function changedDesign() { invalidate(); renderDesign(); setView('proposal'); renderAdvice(); }
+function select(id) {
+  state.sel = id;
+  renderDesign(); redraw();
+  requestAnimationFrame(() => {
+    const el = id === 'node' ? $('#nodeCard') : id && $(`#legList details[data-id="${CSS.escape(id)}"]`);
+    if (el) el.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+  });
+}
+function setControl(c) {
+  const hadSigns = Object.keys(state.signs).length > 0;
+  state.prControl = c; state.signs = {}; delete state.prParams.greens;
+  if (c === 'signal') toast('Semafor');
+  if (c === 'roundabout') toast(`Kružni tok ⌀ ${2 * state.prParams.radius} m`);
+  state.sel = 'node';
+  changedDesign();
+}
+function toggleSign(a, kind) {
+  if (state.prControl !== 'none') { toast(`${state.prControl === 'signal' ? 'Semafor' : 'Kružni tok'} uklonjen`); state.prControl = 'none'; }
+  if (state.signs[a.id] === kind) delete state.signs[a.id]; else state.signs[a.id] = kind;
+  state.sel = a.id;
+  changedDesign();
+}
+function eraseLeg(id) {
+  const a = legById(id); if (!a) return;
+  if (a.isNew) state.newLegs = state.newLegs.filter((n) => n.id !== id);
+  else state.edits[id] = { ...(state.edits[id] || {}), removed: true };
+  delete state.signs[id]; delete state.legSigns[id];
+  if (state.sel === id) state.sel = null;
+  changedDesign();
+}
+function eraseNode() {
+  if (state.prControl !== 'none') { toast(`${state.prControl === 'signal' ? 'Semafor' : 'Kružni tok'} uklonjen`); state.prControl = 'none'; }
+  else if (Object.keys(state.signs).length || Object.keys(state.legSigns).length) { state.signs = {}; state.legSigns = {}; toast('Znakovi uklonjeni'); }
+  else return;
+  changedDesign();
+}
+function eraseAll() {
+  for (const a of state.scene.approaches) state.edits[a.id] = { ...(state.edits[a.id] || {}), removed: true };
+  state.newLegs = []; state.signs = {}; state.legSigns = {}; state.prControl = 'none'; state.sel = null;
+  changedDesign();
+  setTool('road');
+}
+$('#btnEraseAll').addEventListener('click', eraseAll);
+
+function distToPolyline(p, pts) {
+  let best = Infinity;
+  for (let i = 1; i < pts.length; i++) {
+    const [ax, ay] = pts[i - 1], [bx, by] = pts[i];
+    const dx = bx - ax, dy = by - ay, L2 = dx * dx + dy * dy || 1;
+    const t = Math.max(0, Math.min(1, ((p[0] - ax) * dx + (p[1] - ay) * dy) / L2));
+    best = Math.min(best, Math.hypot(p[0] - ax - t * dx, p[1] - ay - t * dy));
+  }
+  return best;
+}
+function hitTest(ll) {
+  const p = state.proj.toXY(ll.lat, ll.lng);
+  const sim = state.prSim;
+  const rNode = sim ? (sim.isRoundabout ? sim.R : sim.setback) + 5 : 14;
+  if (Math.hypot(p[0], p[1]) < rNode) return { node: true };
+  let best = null;
+  for (const a of sim ? sim.aps : []) {
+    a.lanes.forEach((ln) => { const d = distToPolyline(p, ln.path); if (d < 4.5 && (!best || d < best.d)) best = { d, id: a.id, side: 'in', k: ln.k }; });
+    if (a.lanesOut > 0) a.outLanes.forEach((ol, j) => { const d = distToPolyline(p, ol.path); if (d < 4.5 && (!best || d < best.d)) best = { d, id: a.id, side: 'out', k: j }; });
+    if (!best || best.id !== a.id) {
+      const w = (a.lanesIn + Math.max(1, a.lanesOut)) * 3.5 / 2 + 6;
+      const d = distToPolyline(p, [[0, 0], ...a.center]) + 3;
+      if (d < w && (!best || d < best.d)) best = { d, id: a.id, side: 'in', k: null };
+    }
+  }
+  return best ? { leg: best.id, side: best.side, k: best.k } : null;
+}
+
+// --- komponente traka: dodaj/ukloni traku, trake za skretanje (sa dužinom), strelice, brzina
+const ARROW_CYCLE = ['T', 'L', 'R', 'LT', 'TR', 'LTR', 'LR'];
+const SPEEDS = [30, 40, 50, 60, 70, 80];
+const BAY_LEN = [30, 60, 90, 120];
+const sortM = (t) => [...t].sort((x, y) => 'LTR'.indexOf(x) - 'LTR'.indexOf(y));
+function laneSet(a, turns, bays) {
+  const nb = bays.map((b) => (b > 0 ? b : 0));
+  setEdit(a, { lanesIn: turns.length, turns: turns.map(sortM), bays: nb.some((b) => b > 0) ? nb : undefined });
+}
+function laneTool(t, a, hit) {
+  const v = legView(a);
+  const turns = v.turns.map((x) => x.slice()), bays = v.bays.slice();
+  const k = hit.k ?? (hit.side === 'in' ? turns.length - 1 : 0);
+  if (t === 'laneAdd') {
+    if (hit.side === 'out') return v.lanesOut >= 5 ? toast('Najviše 5 traka') : setEdit(a, { lanesOut: v.lanesOut + 1 });
+    if (turns.length >= 6) return toast('Najviše 6 traka');
+    if (!turns.length) return laneSet(a, [['L', 'T', 'R']], [0]);
+    let at = Math.min(k + 1, turns.length);
+    if (at === turns.length && turns[at - 1].includes('L') && turns.length > 0) at -= 1; // nova traka ne preuzima levo skretanje
+    if (at === 0 && turns[0]?.includes('R')) at = 1;
+    turns.splice(at, 0, ['T']); bays.splice(at, 0, 0);
+    return laneSet(a, turns, bays);
+  }
+  if (t === 'laneRemove') {
+    if (hit.side === 'out') {
+      if (v.lanesOut <= (v.lanesIn ? 0 : 1)) return;
+      return setEdit(a, { lanesOut: v.lanesOut - 1 });
+    }
+    if (turns.length <= 1) {
+      if (activeLegs().filter((x) => x.lanesIn > 0).length <= 2 || !v.lanesOut) return toast('Nije moguće');
+      return setEdit(a, { lanesIn: 0, turns: [], bays: undefined });
+    }
+    const gone = turns.splice(k, 1)[0]; bays.splice(k, 1);
+    for (const m of gone) if (!turns.some((x) => x.includes(m))) (m === 'L' ? turns[turns.length - 1] : m === 'R' ? turns[0] : turns[Math.min(k, turns.length - 1)]).push(m);
+    return laneSet(a, turns.map((x) => [...new Set(x)]), bays);
+  }
+  if (t === 'bayL' || t === 'bayR') {
+    const left = t === 'bayL', m = left ? 'L' : 'R';
+    if (hit.side === 'in' && hit.k != null && bays[hit.k] > 0 && turns[hit.k].join('') === m) { // dodir na postojeću: menja dužinu
+      bays[hit.k] = BAY_LEN[(BAY_LEN.indexOf(bays[hit.k]) + 1) % BAY_LEN.length] || 60;
+      toast(`${bays[hit.k]} m`);
+      return laneSet(a, turns, bays);
+    }
+    if (turns.length >= 6) return toast('Najviše 6 traka');
+    const rest = turns.map((x) => x.filter((y) => y !== m));
+    rest.forEach((x) => { if (!x.length) x.push('T'); });
+    if (left) { rest.push([m]); bays.push(60); } else { rest.unshift([m]); bays.unshift(50); }
+    return laneSet(a, rest, bays);
+  }
+  if (t === 'arrows') {
+    if (hit.side !== 'in' || hit.k == null) return;
+    const cur = sortM(turns[hit.k]).join('');
+    turns[hit.k] = [...ARROW_CYCLE[(ARROW_CYCLE.indexOf(cur) + 1) % ARROW_CYCLE.length]];
+    return laneSet(a, turns, bays);
+  }
+  if (t === 'speed') {
+    const sp = SPEEDS[(SPEEDS.indexOf(SPEEDS.reduce((b, x) => (Math.abs(x - v.speed) < Math.abs(b - v.speed) ? x : b))) + 1) % SPEEDS.length];
+    toast(`${sp} km/h`);
+    return setEdit(a, { speed: sp });
+  }
+  if (t === 'rightArrow') {
+    if (state.prControl !== 'signal') return toast('Samo uz semafor');
+    return setEdit(a, { rightArrow: !v.rightArrow });
+  }
+}
+map.on('click', (e) => {
+  closePops();
+  if (!state.scene || $('#palette').hidden || anim || lasso.active) return;
+  if (state.view !== 'proposal') setView('proposal');
+  const t = state.tool, hit = hitTest(e.latlng);
+  if (t === 'select') return select(hit ? hit.leg || 'node' : null);
+  if (t === 'signal') return setControl('signal');
+  if (t === 'erase') { if (!hit) return; return hit.node ? eraseNode() : eraseLeg(hit.leg); }
+  if (!hit?.leg) return;
+  const a = legById(hit.leg);
+  state.sel = a.id;
+  if (['laneAdd', 'laneRemove', 'bayL', 'bayR', 'arrows', 'speed', 'rightArrow'].includes(t)) return laneTool(t, a, hit);
+  if (t === 'sign') return placeSign(a, state.signKey);
+  if (t === 'crosswalk') {
+    const v = legView(a);
+    state.sel = a.id;
+    setEdit(a, { crosswalk: v.crosswalk?.on ? { ...v.crosswalk, on: false } : { on: true, peds: v.crosswalk?.peds || 100 } });
+  }
+});
