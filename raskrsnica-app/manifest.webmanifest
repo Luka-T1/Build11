@@ -1,14 +1,14 @@
 {
-  "name": "Raskrsnica Lab – redizajn i simulacija raskrsnica",
+  "name": "Raskrsnica Lab – intersection redesign and simulation",
   "short_name": "Raskrsnica Lab",
-  "description": "Zaokruži problematičnu raskrsnicu, nacrtaj rešenje i uporedi simulacijom na realnim podacima.",
+  "description": "Circle a problem intersection, draw a redesign and compare both with a simulation on real data.",
   "start_url": "./index.html",
   "scope": "./",
   "display": "standalone",
   "orientation": "any",
   "background_color": "#ffffff",
   "theme_color": "#1d6b45",
-  "lang": "sr",
+  "lang": "en",
   "icons": [
     { "src": "icons/icon-192.png", "sizes": "192x192", "type": "image/png" },
     { "src": "icons/icon-512.png", "sizes": "512x512", "type": "image/png" },

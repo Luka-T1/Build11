@@ -1,5 +1,5 @@
-// Service worker: aplikacija radi i bez interneta (demo, simulacija, ranije učitane pločice mape)
-const CACHE = 'raskrsnica-lab-v5';
+// Service worker: the app also works offline (demo, simulation, previously loaded map tiles)
+const CACHE = 'raskrsnica-lab-v6';
 const APP = [
   './', './index.html', './css/style.css', './manifest.webmanifest', './icons/icon.svg',
   './lib/leaflet/leaflet.js', './lib/leaflet/leaflet.css', './lib/chart.umd.js', './lib/xlsx.full.min.js', './lib/tutorial.webm',
@@ -15,11 +15,11 @@ self.addEventListener('activate', (e) => {
 self.addEventListener('fetch', (e) => {
   const url = new URL(e.request.url);
   if (e.request.method !== 'GET') return;
-  // API pozivi (Overpass, TomTom, Nominatim) uvek idu na mrežu
+  // API calls (Overpass, TomTom, Nominatim) always go to the network
   if (/overpass|tomtom|nominatim|mail\.ru|kumi/.test(url.host)) return;
   const isTile = /tile\.openstreetmap|arcgisonline/.test(url.host);
   if (url.origin === location.origin) {
-    // aplikacija: prvo mreža (da izmene odmah važe), pa keš
+    // app files: network first (so updates apply immediately), then cache
     e.respondWith(fetch(e.request).then((r) => { const c = r.clone(); caches.open(CACHE).then((k) => k.put(e.request, c)); return r; }).catch(() => caches.match(e.request)));
   } else if (isTile) {
     e.respondWith(caches.open(CACHE + '-tiles').then(async (c) => {
