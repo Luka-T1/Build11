@@ -140,3 +140,83 @@
         <button class="btn ghost block" id="btnTutorial"><svg><use href="#i-play"/></svg>Video uputstvo</button>
         <p id="status1" class="status" role="status"></p>
       </section>
+
+      <!-- 2 PODACI -->
+      <section class="step" data-step="2" hidden>
+        <h2 id="sceneTitle">Postojeće stanje</h2>
+        <p class="meta" id="sceneMeta"></p>
+
+        <div class="group">
+          <h3>Postojeće upravljanje</h3>
+          <div class="fields">
+            <label class="grow">
+              <select id="exType">
+                <option value="priority-stop">STOP znak na sporednom putu</option>
+                <option value="priority-yield">Ustupi prvenstvo na sporednom putu</option>
+                <option value="allstop">STOP na svim prilazima</option>
+                <option value="signal-fixed">Semafor, fiksni plan</option>
+                <option value="signal-actuated">Semafor, adaptivni</option>
+                <option value="roundabout-1">Kružni tok, 1 traka</option>
+                <option value="roundabout-2">Kružni tok, 2 trake</option>
+              </select>
+            </label>
+            <label id="exCycleWrap" hidden>Ciklus, s <input id="exCycle" type="number" min="30" max="180" placeholder="auto" inputmode="numeric"></label>
+            <label id="exRadiusWrap" hidden>Poluprečnik, m <input id="exRadius" type="number" min="8" max="45" inputmode="numeric"></label>
+          </div>
+        </div>
+
+        <div class="group">
+          <h3>Saobraćaj</h3>
+          <div class="btn-row">
+            <label class="btn" id="btnImport"><svg><use href="#i-upload"/></svg>Uvezi brojanje<input id="fileCounts" type="file" accept=".xlsx,.xls,.csv,.ods,text/csv" hidden></label>
+            <button class="btn ghost" id="btnTemplate"><svg><use href="#i-table"/></svg>Šablon za Excel</button>
+            <button class="btn ghost" id="btnTraffic"><svg><use href="#i-speed"/></svg>TomTom brzine</button>
+          </div>
+          <p id="status2" class="status small" role="status"></p>
+          <div class="hour-pick">
+            <div class="hour-head"><span>Sat</span><b id="hourLabel" class="num">08–09 h</b></div>
+            <svg id="hourChart" class="hour-chart" viewBox="0 0 240 48" preserveAspectRatio="none" role="img" aria-label="Dnevni profil saobraćaja – izaberite sat"></svg>
+            <div class="hour-axis num"><span>0</span><span>6</span><span>12</span><span>18</span><span>24</span></div>
+            <p class="hint" id="profileNote"></p>
+          </div>
+        </div>
+
+        <div class="group">
+          <h3>Ulice</h3>
+          <div id="apList" class="rows"></div>
+        </div>
+        <button class="btn primary block" id="toStep3">Dalje</button>
+      </section>
+
+      <!-- 3 REŠENJE -->
+      <section class="step" data-step="3" hidden>
+        <div class="btn-row tight">
+          <button class="btn ghost" id="btnEraseAll2" title="Obriši sve"><svg><use href="#i-eraser"/></svg>Obriši sve</button>
+          <button class="btn ghost" id="btnResetDesign" title="Vrati postojeće"><svg><use href="#i-edit"/></svg>Postojeće</button>
+        </div>
+        <div id="inspector" hidden>
+          <div class="group" id="nodeCard"></div>
+          <div class="group" id="legGroup">
+            <p class="hint" id="legEmpty" hidden>—</p>
+            <div id="legList" class="rows"></div>
+          </div>
+        </div>
+        <p class="removed-legs" id="removedLegs" hidden></p>
+        <div id="adviceBox" hidden><small id="adviceCount"></small><ul id="adviceList"></ul></div>
+        <div class="sim-box">
+          <div class="fields">
+            <label class="grow"><select id="simPeriod" aria-label="Period">
+                <option value="hour">Izabrani sat</option>
+                <option value="range">Više sati</option>
+              </select></label>
+            <label id="rangeFromWrap" hidden><select id="rangeFrom" aria-label="Od"></select></label>
+            <label id="rangeToWrap" hidden><select id="rangeTo" aria-label="Do"></select></label>
+          </div>
+          <div class="fields">
+            <label class="grow"><select id="simDur" aria-label="Trajanje"><option value="900">15 min</option><option value="1800" selected>30 min</option><option value="3600">60 min</option></select></label>
+            <label class="grow"><select id="simReps" aria-label="Ponavljanja"><option value="1">×1</option><option value="3" selected>×3</option><option value="5">×5</option></select></label>
+          </div>
+          <button class="btn primary block" id="btnSimulate"><svg><use href="#i-play"/></svg>Simuliraj</button>
+          <div class="progress" id="simProgress" hidden><div></div><span></span></div>
+        </div>
+      </section>
