@@ -4,9 +4,14 @@ A tool for road designers to quickly compare an existing intersection with a pro
 
 It runs in the browser and as an Android app (PWA), with no installation and no build step.
 
-![Results](slike/v6/06-results.png)
+<p align="center">
+  <img src="slike/v6/06-results.png" alt="Results: existing vs. proposed" width="800">
+</p>
 
-<p><img src="slike/v6/03-design.png" width="68%"> <img src="slike/v6/telefon/03-design.png" width="28%"></p>
+<p align="center">
+  <img src="slike/v6/03-design.png" alt="Design step on desktop" width="612">
+  <img src="slike/v6/telefon/03-design.png" alt="Design step on a phone" width="177">
+</p>
 
 ## How to use it
 
