@@ -1,4 +1,4 @@
-# 🛣️ Raskrsnica Lab
+# Raskrsnica Lab
 
 A web app (also works as an Android app via PWA) for road designers, built so that even a beginner in traffic engineering can use it. The work goes through 4 steps:
 
@@ -35,17 +35,17 @@ A web app (also works as an Android app via PWA) for road designers, built so th
    Limitation: the model simulates a single intersection, so every new street connects to its centre.
 4. **Results** – visual: level of service before/after on an A–F scale, % change in delay, savings €/year, bar tiles for each indicator, an interactive intersection diagram (arm = street, thickness = flow, colour = level of service; choice of indicator and Existing/Proposed), charts with hover descriptions (per approach, queue over time, per movement, pedestrians, across the day). Tables are in a collapsible section. Also: delay and level of service (LOS A–F), travel time, capacity, queues, stops, CO₂, fuel, annual savings in €, **hourly table**, **pedestrian LOS**, v/c per approach, signal plan, animation, export to CSV/project/PDF.
 
-On first launch a **video tutorial** (about 70 s) plays; later it is opened with the **Video tutorial** button in the Location step. The app has no other explanations, only component names. The **?** button opens a glossary.
+On first launch a **video tutorial** (about 30 s) plays; later it is opened with the **Video tutorial** button in the Location step. The app has no other explanations, only component names. The **?** button opens a glossary.
 
-**Example:** `primeri/brojanje-primer.csv` – a 15-minute count 06–20 h for the demo intersection. Open "Try an example", then "Import counts".
+**Example:** `examples/counts-example.csv` – a 15-minute count 06–20 h for the demo intersection. Open "Try an example", then "Import counts".
 
-**Screenshots:** the `slike/v5/` folder next to the app folder (desktop) and `slike/v5/telefon/` (mobile).
+**Screenshots:** the `slike/v6/` folder next to the app folder (desktop) and `slike/v6/telefon/` (mobile).
 
-**Look:** the whole app is green (panels, bars, menus), orange marks the selected item, buttons and newly drawn elements; only the map is white.
+**Look:** the map fills the whole screen and the controls float above it as frosted-glass panels in deep green; orange marks the selected item, primary buttons and newly drawn elements. On phones the panel becomes a bottom sheet. Count files with the older Serbian headers and direction letters (S/J/I/Z) still import.
 
 ---
 
-## ▶️ Running
+## Running
 
 The app has no build step – it is plain HTML/JS files. They only need to be served from a local server (not opened by double-clicking `index.html`, because the browser then blocks modules).
 
@@ -64,7 +64,7 @@ npm start
 
 Without internet the **Try an example** button works (simulation, animation, report). The live map, OSM data and TomTom need internet.
 
-## 📱 Android
+## Android
 
 **PWA (recommended, no tools to install):**
 1. Put the folder on any HTTPS host (e.g. GitHub Pages, Netlify, Cloudflare Pages – just drag the folder in).
@@ -79,11 +79,11 @@ npx cap add android
 npx cap open android   # in Android Studio: Build → Build APK
 ```
 
-## 🔑 API keys – where they go
+## API keys – where they go
 
 | Service | Used for | Key | Where |
 |---|---|---|---|
-| **TomTom Traffic** | real speeds / congestion per approach | required (free 2,500 requests/day) | `js/config.js` → `TOMTOM_API_KEY` **or** in the app ⚙️ Settings |
+| **TomTom Traffic** | real speeds / congestion per approach | required (free 2,500 requests/day) | `js/config.js` → `TOMTOM_API_KEY` **or** in the app Settings |
 | OpenStreetMap Overpass | street geometry, lanes, signals | not required | `js/config.js` → `overpassUrls` |
 | Nominatim | address search | not required | `js/config.js` → `geocodeUrl` |
 | OSM / Esri tiles | map and satellite imagery | not required | `js/app.js` |
@@ -92,7 +92,7 @@ TomTom key: register at https://developer.tomtom.com/user/register → Dashboard
 
 > **Why not Google Maps?** Google's terms of service forbid scraping maps, and there is no public API that returns traffic per road section. TomTom (and HERE) offer this legally. If you need a Google basemap, it can be added through the official Maps JavaScript API with a key.
 
-## 🧠 How the simulation works (briefly, for designers)
+## How the simulation works (briefly, for designers)
 
 - **Microscopic model**, 0.5 s time step. Every vehicle is a separate agent.
 - **Arrivals**: a Poisson process from the flow per approach, with a heavy-vehicle share; split into left/through/right by the entered percentages.
@@ -137,18 +137,18 @@ A difference of up to ±10 % is normal between microsimulation and analytical fo
 
 **Limitations (honestly):** the TomTom key could not be verified live in this environment; public transport and cyclists are not modelled; the result does not replace an official calculation under applicable regulations, it is a tool for quickly comparing alternatives.
 
-## 🧪 Tests
+## Tests
 ```bash
 npm test
 ```
-They check all intersection types, the comparison with HCM 7, detection from OSM (lanes, arrows, crossings) and the newer features: STOP/yield signs per street, pedestrians at signals and zebra crossings, exclusive pedestrian phase, arrows and prohibited movements, supplementary arrow, new street, manual green, daily profile and count import.
+They check all intersection types, the comparison with HCM 7, detection from OSM (lanes, arrows, crossings) and the newer features: STOP/yield signs per street, pedestrians at signals and zebra crossings, exclusive pedestrian phase, arrows and prohibited movements, supplementary arrow, new street, manual green, daily profile and count import (`tests/counts.test.mjs`).
 
-## 📁 Structure
+## Structure
 ```
 index.html              UI (4 steps)
 css/style.css           styles, mobile bottom sheet, print
 js/app.js               map, finger circling, steps, animation, export
-js/config.js            ⚙️ API KEYS and settings
+js/config.js            API keys and settings
 js/osm.js               Overpass query + intersection and approach detection
 js/traffic.js           TomTom Traffic Flow + flow estimation
 js/simulation.js        microsimulation (IDM, paths, metrics)
@@ -160,11 +160,11 @@ js/advice.js            design tips, glossary
 js/worker.js            simulation in the background (UI does not freeze)
 sw.js, manifest.webmanifest, icons/   PWA (Android install, offline use)
 lib/                    Leaflet 1.9.4, Chart.js 4.4.6, SheetJS, IBM Plex Sans (local, no CDN)
-primeri/                sample count file
+examples/               sample count file
 tests/                  automated tests
 ```
 
-## 🗺️ Next steps (proposal)
+## Next steps (proposal)
 - Public transport (stops, signal priority) and cyclists.
 - HERE Traffic as a second source and historical TomTom data (Traffic Stats) for a typical peak hour.
 - Coordination of several neighbouring signals (green wave).

@@ -1,10 +1,12 @@
-# 🛣️ Raskrsnica Lab
+# Raskrsnica Lab
 
 A tool for road designers to quickly compare an existing intersection with a proposed redesign. Circle the intersection that is not working well on the map, draw your own design (lanes, traffic signal, roundabout, signs), and the app simulates both versions on real traffic data and shows the results side by side.
 
 It runs in the browser and as an Android app (PWA), with no installation and no build step.
 
-![Results](slike/v5/10-rezultati.png)
+![Results](slike/v6/06-results.png)
+
+<p><img src="slike/v6/03-design.png" width="68%"> <img src="slike/v6/telefon/03-design.png" width="28%"></p>
 
 ## How to use it
 
@@ -53,13 +55,13 @@ cd raskrsnica-app
 npm test
 ```
 
-The tests cover all intersection types, comparison with HCM 7, intersection detection from OSM and editor features (signs, pedestrians, arrows, new streets, daily profile, count import).
+The tests cover all intersection types, comparison with HCM 7, intersection detection from OSM and editor features (signs, pedestrians, arrows, new streets, daily profile) and count import from Excel/CSV, including old Serbian-language count files.
 
 ## Repository layout
 
 ```
 raskrsnica-app/   the app (HTML/JS, PWA, tests, sample count file)
-slike/v1–v5/      screenshots across versions; v5 is current (desktop and mobile)
+slike/v1–v6/      screenshots across versions; v6 is current (desktop and mobile)
 ```
 
 ## Limitations
