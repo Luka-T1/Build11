@@ -770,3 +770,78 @@ map.on('click', (e) => {
     setEdit(a, { crosswalk: v.crosswalk?.on ? { ...v.crosswalk, on: false } : { on: true, peds: v.crosswalk?.peds || 100 } });
   }
 });
+
+function renderDesign() {
+  if (!state.scene) return;
+  syncKey();
+  if (state.sel && state.sel !== 'node' && !legById(state.sel)) state.sel = null;
+  renderNode();
+  renderLegs();
+  // panel prikazuje samo ono što je izabrano
+  const sel = state.sel;
+  $('#inspector').hidden = !sel;
+  $('#nodeCard').hidden = sel !== 'node';
+  $('#legGroup').hidden = !sel || sel === 'node';
+  if (document.body.classList.contains('compact') !== !sel) { document.body.classList.toggle('compact', !sel); setTimeout(() => map.invalidateSize({ pan: false }), 0); }
+  if (!$('#popSolutions').hidden) renderSolutions();
+}
+
+const CONTROL_TEXT = {
+  'none': 'Bez semafora i znakova',
+  'priority-stop': 'Znakovi na sporednim ulicama',
+  'priority-yield': 'Znakovi na sporednim ulicama',
+  'allstop': 'STOP na svim ulicama',
+};
+function renderNode() {
+  const box = $('#nodeCard'), k = state.prKey, p = state.prParams;
+  const sel = state.sel === 'node';
+  let html = `<div class="node-head ${sel ? 'sel' : ''}"><span class="node-ico">${icon(state.prControl === 'signal' ? 'i-signal' : state.prControl === 'roundabout' ? 'i-round1' : 'i-stop')}</span>
+    <div><b>Raskrsnica</b><span>${state.prControl === 'signal' ? (p.actuated ? 'Semafor, adaptivni' : 'Semafor, fiksni plan') : state.prControl === 'roundabout' ? `Kružni tok, ${p.ringLanes > 1 ? '2 trake' : '1 traka'}` : CONTROL_TEXT[k]}</span></div></div>`;
+  if (state.prControl === 'roundabout') {
+    const r = p.radius || 16;
+    html += `<label>Upisani prečnik: <b id="rVal" class="num">${2 * r} m</b>
+      <input type="range" id="pRadius" min="10" max="40" step="1" value="${r}"></label>
+      <div class="fields"><label>Trake u krugu <span class="seg" id="pRing"><button type="button" data-v="1" class="${p.ringLanes > 1 ? '' : 'on'}">1</button><button type="button" data-v="2" class="${p.ringLanes > 1 ? 'on' : ''}">2</button></span></label></div>
+`;
+  } else if (state.prControl === 'signal') {
+    html += `<div class="fields">
+        <label class="grow">Rad semafora <select id="pCtl"><option value="fixed">Fiksni plan</option><option value="actuated">Adaptivni (detektori)</option></select></label>
+        <label>Ciklus, s <input type="number" id="pCycle" min="30" max="180" placeholder="auto" value="${typeof p.cycle === 'number' ? p.cycle : ''}"></label></div>
+      <div class="fields"><label class="grow">Faze <select id="pPhasing">
+          <option value="two">2 faze, levo uz propuštanje</option>
+          <option value="protLeft">4 faze, zaštićeno levo</option>
+          <option value="split">Svaka ulica posebno</option></select></label></div>
+      <div class="fields"><label class="grow">Pešaci <select id="pPed">
+        <option value="concurrent">Zajedno sa vozilima koja ne seku prelaz</option>
+        <option value="exclusive">Posebna pešačka faza (sva vozila stoje)</option></select></label></div>
+      <label class="check"><input type="checkbox" id="pLeftBay" ${p.leftBay ? 'checked' : ''}> Posebna traka za levo skretanje na svakoj ulici</label>
+      <div class="sub">Zeleno po fazama, s</div>
+      <div id="phaseTable"></div>
+`;
+  } else {
+    const legs = activeLegs().filter((a) => a.lanesIn > 0);
+    const list = legs.filter((a) => state.signs[a.id]).map((a) => `${compass(a.bearing)}: ${state.signs[a.id] === 'stop' ? 'STOP' : 'ustupi'}`).join(', ');
+    html += k === 'none'
+      ? ''
+      : `<p class="hint">${esc(list)}</p>`;
+  }
+  html += `<div class="btn-row" style="margin-top:10px">
+    ${state.prControl !== 'none' || Object.keys(state.signs).length ? `<button type="button" class="btn ghost" id="btnClearNode">${icon('i-trash')}Ukloni ${state.prControl === 'signal' ? 'semafor' : state.prControl === 'roundabout' ? 'kružni tok' : 'znakove'}</button>` : ''}
+    </div>`;
+  box.innerHTML = html;
+  const on = (id, ev, fn) => { const el = $(id); if (el) el.addEventListener(ev, fn); };
+  const changed = () => { invalidate(); renderNode(); setView('proposal'); renderAdvice(); };
+  on('#pRadius', 'input', (e) => { p.radius = +e.target.value; $('#rVal').textContent = `${2 * p.radius} m`; invalidate(); setView('proposal'); });
+  on('#pRadius', 'change', () => renderAdvice());
+  $$('#pRing button').forEach((b) => b.addEventListener('click', () => { p.ringLanes = +b.dataset.v; if (p.ringLanes > 1 && p.radius < 22) p.radius = 24; syncKey(); changed(); }));
+  if ($('#pCtl')) $('#pCtl').value = p.actuated ? 'actuated' : 'fixed';
+  if ($('#pPhasing')) $('#pPhasing').value = p.phasing || 'two';
+  if ($('#pPed')) $('#pPed').value = p.pedPhase || 'concurrent';
+  on('#pCtl', 'change', (e) => { p.actuated = e.target.value === 'actuated'; syncKey(); changed(); });
+  on('#pPhasing', 'change', (e) => { p.phasing = e.target.value; if (p.phasing === 'protLeft') p.leftBay = true; delete p.greens; changed(); });
+  on('#pPed', 'change', (e) => { p.pedPhase = e.target.value; delete p.greens; changed(); });
+  on('#pCycle', 'change', (e) => { const v = +e.target.value; p.cycle = v >= 30 ? v : 'auto'; delete p.greens; changed(); });
+  on('#pLeftBay', 'change', (e) => { p.leftBay = e.target.checked; changed(); });
+  on('#btnClearNode', 'click', eraseNode);
+  if (state.prControl === 'signal') renderPhaseTable();
+}
