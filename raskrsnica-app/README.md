@@ -113,3 +113,58 @@ TomTom ključ: registracija na https://developer.tomtom.com/user/register → Da
 - **Levo uz propuštanje** na semaforu: pri proračunu ciklusa levi skretači se preračunavaju u ekvivalentna vozila (E_L po HCM, iz protoka suprotnog toka); desno E_R = 1,18.
 
 ### Izvori podataka i tačnost – važno
+
+| Podatak | Izvor | Tačnost |
+|---|---|---|
+| Geometrija, trake, strelice, prelazi | OpenStreetMap | dobra u gradovima; **proverite broj traka i strelice** – OSM ponekad nema oznake |
+| Protok vozila | **vaše brojanje** (Excel/CSV) | najtačnije; aplikacija ga uvek koristi pre svega ostalog |
+| Sati bez brojanja | najbliži izbrojani sat × dnevni profil | dobra procena; oznaka „brojanje × profil“ |
+| Protok bez ikakvog brojanja | TomTom brzine (inverzna BPR) ili tip puta | **samo gruba procena** – TomTom meri brzine, ne broj vozila |
+
+Svaki krak u izveštaju ima oznaku izvora, a izveštaj ocenjuje **pouzdanost ulaznih podataka** (visoka / srednja / niska). Za projekat koji se predaje uvek uvezite brojanje.
+
+**Provera modela prema HCM 7** (`npm test`, rezultat u `tests/validation-results.json`):
+
+| Slučaj | Simulacija | HCM 7 | Razlika |
+|---|---|---|---|
+| Kružni tok 1 traka, kružni tok 0 / 600 / 1.200 voz/h | 1.440 / 692 / 374 | 1.380 / 748 / 406 | +4 / −8 / −8 % |
+| Kružni tok 2 trake, 300 / 800 voz/h | 1.046 / 677 | 1.100 / 719 | −5 / −6 % |
+| Demo kružni tok, ulazi S / I / J / Z | 1.020 / 734 / 1.010 / 674 | 933 / 651 / 944 / 618 | +9 / **+13** / +7 / +9 % |
+| Zasićeni tok semafora (voz/h/traci) | 1.757 | 1.850 | −5 % |
+| STOP sporedni pravac, glavni tok 0 / 400 / 800 / 1.200 | 900 / 537 / 329 / 217 | 900 / 546 / 331 / 201 | 0 / −2 / −1 / +8 % |
+
+Odstupanje do ±10 % je uobičajeno između mikrosimulacije i analitičkih formula. Najveće odstupanje (ulaz I demo kružnog toka, +13 %) znači da je kapacitet tog ulaza verovatno malo precenjen.
+
+**Ograničenja (iskreno):** TomTom ključ nije mogao da se proveri uživo u ovom okruženju; javni prevoz i biciklisti nisu modelovani; rezultat nije zamena za zvanični proračun po važećim propisima, već alat za brzo poređenje varijanti.
+
+## 🧪 Testovi
+```bash
+npm test
+```
+Proveravaju sve tipove raskrsnica, poređenje sa HCM 7, prepoznavanje iz OSM-a (trake, strelice, prelazi) i nove funkcije: znakove STOP/ustupi po ulici, pešake na semaforu i zebri, isključivu pešačku fazu, strelice i zabranjene pokrete, dopunsku strelicu, novu ulicu, ručno zeleno, dnevni profil i uvoz brojanja.
+
+## 📁 Struktura
+```
+index.html              interfejs (4 koraka)
+css/style.css           izgled, mobilni donji panel, štampa
+js/app.js               mapa, zaokruživanje prstom, koraci, animacija, izvoz
+js/config.js            ⚙️ API KLJUČEVI i podešavanja
+js/osm.js               Overpass upit + prepoznavanje raskrsnice i prilaza
+js/traffic.js           TomTom Traffic Flow + procena protoka
+js/simulation.js        mikrosimulacija (IDM, putanje, metrike)
+js/controllers.js       Intersection controller šablon + semafor/prvenstvo/kružni tok
+js/visual.js            crtanje raskrsnice, signala, redova i vozila na mapi
+js/report.js            LOS, uporedni pokazatelji, grafikoni, CSV
+js/counts.js            uvoz brojanja (Excel/CSV), šablon
+js/advice.js            saveti za projektovanje, rečnik pojmova
+js/worker.js            simulacija u pozadini (UI ne zastaje)
+sw.js, manifest.webmanifest, icons/   PWA (Android instalacija, rad bez mreže)
+lib/                    Leaflet 1.9.4, Chart.js 4.4.6, SheetJS, IBM Plex Sans (lokalno, bez CDN-a)
+primeri/                primer brojanja
+tests/                  automatski testovi
+```
+
+## 🗺️ Sledeći koraci (predlog)
+- Javni prevoz (stajališta, prioritet na semaforu) i biciklisti.
+- HERE Traffic kao drugi izvor i istorijski TomTom podaci (Traffic Stats) za tipičan vršni sat.
+- Koordinacija više susednih semafora (zeleni talas).
